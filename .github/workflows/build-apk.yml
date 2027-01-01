@@ -17,6 +17,8 @@ jobs:
           cp $S/build.gradle $S/settings.gradle $S/gradle.properties work/
           cp $S/AndroidManifest.xml $M/
           cp $S/*.java $M/java/com/qux/one/
+          mkdir -p $M/res/drawable
+          cp $S/icon.xml $M/res/drawable/
           curl -fL -o $M/assets/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
       - name: Build
         shell: bash
