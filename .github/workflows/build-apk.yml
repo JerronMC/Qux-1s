@@ -31,5 +31,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         if: always()
         with: { name: Build-log, path: work/build.log, if-no-files-found: ignore }
+      - name: Rename APK
+        run: cp work/build/outputs/apk/debug/*.apk work/qux-2s.apk
       - uses: actions/upload-artifact@v6
-        with: { name: Qux1s-apk, path: work/build/outputs/apk/debug/*.apk }
+        with: { name: qux-beta, path: work/qux-2s.apk }
