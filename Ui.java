@@ -33,7 +33,11 @@ public class Ui implements GLSurfaceView.Renderer {
     };
     static final float[][] COLORS = {{.2f, .9f, 1}, {1, 1, 1}, {.3f, 1, .4f}, {1, .4f, .8f}};
     static final int[][] BONES = {{0,1},{1,2},{2,3},{3,4},{0,5},{5,6},{6,7},{7,8},{5,9},{9,10},{10,11},{11,12},{9,13},{13,14},{14,15},{15,16},{13,17},{17,18},{18,19},{19,20},{0,17}};
-    static final int[] PALM = {0, 1, 2, 5, 9, 13, 17};
+    static final int[][] SEGS = {{0,1},{1,2},{2,3},{3,4},{0,5},{5,6},{6,7},{7,8},{5,9},{9,10},{10,11},{11,12},{9,13},{13,14},{14,15},{15,16},{13,17},{17,18},{18,19},{19,20},{0,17},{0,9},{0,13},{2,5}};
+    int handProg, game, score, lives;
+    long gameEnd;
+    final float[][] balls = new float[6][3];
+    final Random rnd = new Random();
 
     final Main app;
     final List<Btn> apps = new CopyOnWriteArrayList<>();
@@ -44,7 +48,9 @@ public class Ui implements GLSurfaceView.Renderer {
     volatile float[] rot;
     volatile float[][] detected;
     static class Hand {
-        float[] s, last, vel = new float[42];
+        float[] s, goal, raw, vel = new float[42];
+        long seen;
+        float cb = -.07f, cr = .08f;
         boolean pinched, palmDone;
         Btn hover, aim;
         long hoverStart, palmStart;
@@ -109,7 +115,7 @@ public class Ui implements GLSurfaceView.Renderer {
     void open(int m) {
         if (m != 0 && mode == 0) recentre = true;
         mode = m; page = 0; dirty = true;
-        say(m == 0 ? "Say \"Qux Open\"" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
+        say(m == 0 ? "Say \"Qux Open\"" : m == 3 ? "Pick a game" : m == 4 ? "Use your index finger" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
     }
 
     void add(Btn b, float x, float y, float w, float h) { b.x = x; b.y = y; b.w = w; b.h = h; b.born = SystemClock.uptimeMillis() + shown.size() * 25; shown.add(b); }
@@ -131,6 +137,13 @@ public class Ui implements GLSurfaceView.Renderer {
             add(button("prev", "<"), -.55f, -.73f, .34f, .34f);
             add(button("close", "Close\n" + (page + 1) + "/" + pages), 0, -.73f, .34f, .34f);
             add(button("next", ">"), .55f, -.73f, .34f, .34f);
+            add(button("games", "Games"), 1.1f, -.73f, .34f, .34f);
+        } else if (mode == 3) {
+            add(button("game0", "Bubble\nPop"), -.35f, 0, .55f, .55f);
+            add(button("game1", "Dodge\nBalls"), .35f, 0, .55f, .55f);
+            add(button("close", "Close"), 0, -.73f, .34f, .34f);
+        } else if (mode == 4) {
+            add(button("close", "Close"), 0, -.73f, .34f, .34f);
         } else if (mode == 2) {
             for (int i = 0; i < OPTS.length; i++)
                 add(button("opt" + i, OPTS[i][1] + "\n" + OPTS[i][2 + get(OPTS[i][0])]), (i % 6 - 2.5f) * .52f, .25f - (i / 6) * .55f, .48f, .48f);
@@ -144,6 +157,8 @@ public class Ui implements GLSurfaceView.Renderer {
         app.feedback();
         if (b.id.equals("gear")) open(mode == 2 ? 0 : 2);
         else if (b.id.equals("close")) open(0);
+        else if (b.id.equals("games")) open(3);
+        else if (b.id.startsWith("game")) startGame(b.id.charAt(4) - '0');
         else if (b.id.equals("prev")) { page--; dirty = true; }
         else if (b.id.equals("next")) { page++; dirty = true; }
         else if (b.id.equals("recentre")) recentre = true;
@@ -229,6 +244,21 @@ public class Ui implements GLSurfaceView.Renderer {
             "else if(k==6){vec2 a=abs(fract(q)-.5);g=vec3(.03,0.,.08)+vec3(.1,.8,1.)*smoothstep(.44,.5,max(a.x,a.y));}" +
             "else g=vec3(.18,.08,.12);" +
             "col=mix(g,hor,smoothstep(10.,45.,length(q)));}}gl_FragColor=vec4(col,1.);}");
+        handProg = shader("attribute vec3 p;uniform mat4 m;varying vec2 s;void main(){s=p.xy;gl_Position=m*vec4(p,1.);}",
+            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
+            "uniform sampler2D x;uniform vec4 seg[24];uniform float rad[24];uniform vec4 r;uniform vec3 c;uniform vec2 skin;uniform float size,key;varying vec2 s;" +
+            "void main(){float d=1e5;for(int i=0;i<24;i++){vec2 a=s-seg[i].xy,b=seg[i].zw-seg[i].xy;" +
+            "float e=length(a-b*clamp(dot(a,b)/max(dot(b,b),.001),0.,1.))-rad[i];float k=size*.08;" +
+            "float h=clamp(.5+.5*(e-d)/k,0.,1.);d=mix(e,d,h)-k*h*(1.-h);}" +
+            "vec3 p=texture2D(x,(s-r.xy)/r.zw).rgb;" +
+            "vec2 q=vec2(dot(p,vec3(-.169,-.331,.5)),dot(p,vec3(.5,-.419,-.081)));" +
+            "float m=1.-smoothstep(.035,.07,distance(q,skin));" +
+            "m=max(m,1.-smoothstep(-size*.09,-size*.05,d));m=mix(1.,m,key);" +
+            "float hand=(1.-smoothstep(-1.5,1.5,d))*m;" +
+            "float line=1.-smoothstep(size*.012,size*.03,abs(d-size*.025));" +
+            "float glow=.6*exp(-max(d,0.)/(size*.12))*smoothstep(-2.,2.,d);" +
+            "vec4 o=vec4(p*hand,hand);o=mix(o,vec4(mix(c,vec3(1.),.35),1.),line);" +
+            "gl_FragColor=o+vec4(c*glow,glow*.7)*(1.-o.a);}");
         camTex = 0; uploaded = null; gear.tex = hint.tex = 0; shownMsg = null;
         for (Btn b : apps) b.tex = 0;
         for (Btn b : shown) b.tex = 0;
@@ -318,13 +348,84 @@ public class Ui implements GLSurfaceView.Renderer {
         draw(ortho, v, 22, GLES20.GL_TRIANGLE_FAN, k, camTex, c[0], c[1], c[2], 1);
     }
 
-    void handShape(float[] p, float grow, int k, float[] c) {
-        float s = (float) Math.hypot(p[18] - p[0], p[19] - p[1]);
-        for (int[] b : BONES)
-            capsule(p[b[0]*2], p[b[0]*2+1], p[b[1]*2], p[b[1]*2+1], s * (b[1] <= 4 ? .17f : .13f) + grow, k, c);
-        float[] v = new float[PALM.length * 5];
-        for (int i = 0; i < PALM.length; i++) { v[i*5] = p[PALM[i]*2]; v[i*5+1] = p[PALM[i]*2+1]; }
-        draw(ortho, v, PALM.length, GLES20.GL_TRIANGLE_FAN, k, camTex, c[0], c[1], c[2], 1);
+    void drawHand(Hand h, float size) {
+        float[] p = h.s, seg = new float[96], rad = new float[24], c = COLORS[get("color")];
+        float l = 1e5f, t = 1e5f, rt = -1e5f, bt = -1e5f, pad = size * .6f;
+        for (int i = 0; i < 21; i++) {
+            l = Math.min(l, p[i*2]); rt = Math.max(rt, p[i*2]);
+            t = Math.min(t, p[i*2+1]); bt = Math.max(bt, p[i*2+1]);
+        }
+        for (int i = 0; i < 24; i++) {
+            int a = SEGS[i][0], b = SEGS[i][1];
+            seg[i*4] = p[a*2]; seg[i*4+1] = p[a*2+1]; seg[i*4+2] = p[b*2]; seg[i*4+3] = p[b*2+1];
+            rad[i] = size * (i >= 21 ? .2f : b <= 4 ? .16f : .12f);
+        }
+        GLES20.glUseProgram(handProg);
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(handProg, "m"), 1, false, ortho, 0);
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(handProg, "seg"), 24, seg, 0);
+        GLES20.glUniform1fv(GLES20.glGetUniformLocation(handProg, "rad"), 24, rad, 0);
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(handProg, "r"), dx, dy, dw, dh);
+        GLES20.glUniform3f(GLES20.glGetUniformLocation(handProg, "c"), c[0], c[1], c[2]);
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(handProg, "skin"), h.cb, h.cr);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(handProg, "size"), size);
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(handProg, "key"), get("bg") == 0 ? 0 : 1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, camTex);
+        buf.clear(); buf.put(rect(l - pad, t - pad, rt + pad, bt + pad)); buf.position(0);
+        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 20, buf);
+        GLES20.glEnableVertexAttribArray(0);
+        GLES20.glDisableVertexAttribArray(1);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_FAN, 0, 4);
+    }
+
+    // learns the skin colour from the palm, so the real background is cut out
+    void sampleSkin(Hand h, float[] raw) {
+        Bitmap f = frame;
+        if (f == null) return;
+        float cb = 0, cr = 0;
+        for (int k : new int[]{5, 9, 13, 17}) {
+            int x = Math.max(0, Math.min(f.getWidth() - 1, (int) ((raw[0] + raw[k*2]) / 2 * f.getWidth())));
+            int y = Math.max(0, Math.min(f.getHeight() - 1, (int) ((raw[1] + raw[k*2+1]) / 2 * f.getHeight())));
+            int px = f.getPixel(x, y);
+            float r = Color.red(px) / 255f, g = Color.green(px) / 255f, b = Color.blue(px) / 255f;
+            cb += (-.169f * r - .331f * g + .5f * b) / 4;
+            cr += (.5f * r - .419f * g - .081f * b) / 4;
+        }
+        h.cb += (cb - h.cb) * .2f;
+        h.cr += (cr - h.cr) * .2f;
+    }
+
+    float gap(Hand h, float[] raw) {
+        if (raw == null) return 0;
+        if (h.s == null) return H;
+        return (float) Math.hypot(dx + raw[0] * dw - h.s[0], dy + raw[1] * dh - h.s[1]);
+    }
+
+    void startGame(int g) {
+        game = g; score = 0; lives = 3;
+        gameEnd = SystemClock.uptimeMillis() + 30000;
+        for (float[] b : balls) spawn(b);
+        open(4);
+    }
+
+    void spawn(float[] b) {
+        b[0] = W * (.1f + .8f * rnd.nextFloat());
+        b[1] = game == 0 ? H * (1.05f + rnd.nextFloat()) : -H * (.05f + rnd.nextFloat());
+        b[2] = (game == 0 ? -1 : 1) * (.2f + .25f * rnd.nextFloat());
+    }
+
+    void playGame(float dt, long now) {
+        if (game == 0 ? now >= gameEnd : lives <= 0) { say("Game over · Score " + score); return; }
+        float rad = H * .06f;
+        for (float[] b : balls) {
+            b[1] += b[2] * H * dt;
+            boolean hit = false;
+            for (Hand h : both) if (h.s != null && Math.hypot(h.s[16] - b[0], h.s[17] - b[1]) < rad * 1.2f) hit = true;
+            if (hit) { if (game == 0) score++; else lives--; app.feedback(); spawn(b); }
+            else if (game == 0 ? b[1] < -rad : b[1] > H + rad) { if (game == 1) score++; spawn(b); }
+            if (game == 0) ring(b[0], b[1], rad, 1, H * .008f);
+            else capsule(b[0], b[1], b[0], b[1], rad, 1, new float[]{1, .25f, .2f});
+        }
+        say(game == 0 ? "Score " + score + " · " + (gameEnd - now + 999) / 1000 + "s" : "Score " + score + " · Lives " + lives);
     }
 
     public void onDrawFrame(GL10 g) {
@@ -390,7 +491,13 @@ public class Ui implements GLSurfaceView.Renderer {
         float dt = Math.max(.001f, Math.min(.1f, (now - frameAt) / 1000f));
         frameAt = now;
         float[][] d = detected;
-        for (int i = 0; i < 2; i++) track(both[i], d == null || f == null ? null : d[i], dt, now);
+        float[] first = d == null || f == null ? null : d[0], second = d == null || f == null ? null : d[1];
+        if (gap(both[0], first) + gap(both[1], second) > gap(both[0], second) + gap(both[1], first)) {
+            float[] swap = first; first = second; second = swap;
+        }
+        if (mode == 4) playGame(dt, now);
+        track(both[0], first, dt, now);
+        track(both[1], second, dt, now);
 
         float age = (now - rippleAt) / 350f;
         if (age < 1) ring(rippleX, rippleY, H * (.02f + .09f * age), 1, H * .007f * (1 - age));
@@ -409,21 +516,25 @@ public class Ui implements GLSurfaceView.Renderer {
     static float alpha(float cutoff, float dt) { return 1 / (1 + 1 / (6.283f * cutoff * dt)); }
 
     void track(Hand h, float[] raw, float dt, long now) {
-        if (raw == null) { h.s = null; h.hover = h.aim = null; h.pinched = h.palmDone = false; h.palmStart = 0; return; }
-        float[] t = new float[42];
-        for (int i = 0; i < 42; i++) t[i] = i % 2 == 0 ? dx + raw[i] * dw : dy + raw[i] * dh;
-        if (h.s == null) { h.s = t.clone(); h.last = t; h.vel = new float[42]; }
-        float min = new float[]{1.5f, .7f, 3}[get("smooth")];
-        for (int i = 0; i < 42; i++) { // One Euro filter: steady when still, quick when moving
-            h.vel[i] += ((t[i] - h.last[i]) / dt / H - h.vel[i]) * alpha(1.5f, dt);
-            h.s[i] += (t[i] - h.s[i]) * alpha(min + 8 * Math.abs(h.vel[i]), dt);
+        if (raw != null && raw != h.raw) { // a new camera result
+            float[] t = new float[42];
+            for (int i = 0; i < 42; i++) t[i] = i % 2 == 0 ? dx + raw[i] * dw : dy + raw[i] * dh;
+            float step = Math.max(.016f, Math.min(.2f, (now - h.seen) / 1000f));
+            if (h.s == null) { h.s = t.clone(); h.vel = new float[42]; }
+            else for (int i = 0; i < 42; i++) h.vel[i] += ((t[i] - h.goal[i]) / step / H - h.vel[i]) * .5f;
+            h.goal = t; h.raw = raw; h.seen = now;
+            sampleSkin(h, raw);
         }
-        h.last = t;
+        // hold through short dropouts so the hand does not blink
+        if (h.s == null || now - h.seen > 180) { h.s = null; h.hover = h.aim = null; h.pinched = h.palmDone = false; h.palmStart = 0; return; }
+        float speed = 0;
+        for (int i = 0; i < 42; i++) speed += Math.abs(h.vel[i]) / 42;
+        float ahead = Math.min((now - h.seen) / 1000f, .05f) * Math.min(1, speed * 3);
+        float follow = 1 - (float) Math.exp(-dt * (new float[]{18, 11, 30}[get("smooth")] + 25 * speed));
+        for (int i = 0; i < 42; i++) h.s[i] += (h.goal[i] + h.vel[i] * H * ahead - h.s[i]) * follow; // glide every screen frame
         float[] p = h.s, c = COLORS[get("color")];
-        handShape(p, H * .012f, 1, new float[]{c[0] * .35f, c[1] * .35f, c[2] * .35f});
-        handShape(p, H * .005f, 1, c);
-        handShape(p, 0, 2, c); // camera pixels, so the real hand covers the UI
-        for (int tip = 4; tip <= 20; tip += 4) capsule(p[tip*2], p[tip*2+1], p[tip*2], p[tip*2+1], H * .008f, 1, c);
+        drawHand(h, Math.max(dist(p, 0, 9), 1));
+        for (int tip = 4; tip <= 20; tip += 4) capsule(p[tip*2], p[tip*2+1], p[tip*2], p[tip*2+1], H * .007f, 1, c);
 
         float size = Math.max(dist(p, 0, 9), 1), ratio = dist(p, 4, 8) / size, x = p[16], y = p[17];
         boolean palm = ratio > .8f;
