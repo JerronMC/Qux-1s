@@ -33,6 +33,47 @@ public class Main extends ComponentActivity implements SensorEventListener {
     HandLandmarker hands;
     SpeechRecognizer speech;
     boolean resumed;
+    android.webkit.WebView web;
+    ImageAnalysis analysis;
+    final Bitmap[] shots = new Bitmap[2];
+    int shot;
+    long downAt;
+    final Runnable capture = new Runnable() { public void run() {
+        shot ^= 1;
+        if (shots[shot] == null) shots[shot] = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(shots[shot]);
+        c.drawColor(Color.WHITE);
+        c.translate(-web.getScrollX(), -web.getScrollY());
+        web.draw(c);
+        ui.page2d = shots[shot];
+        main.postDelayed(this, 66);
+    }};
+
+    void openWeb(String src) {
+        runOnUiThread(() -> {
+            main.removeCallbacks(capture);
+            ui.page2d = null;
+            if (src.startsWith("http")) web.loadUrl(src);
+            else web.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='font:24px sans-serif;text-align:center'>" + src, "text/html", "utf-8", null);
+            main.postDelayed(capture, 100);
+        });
+    }
+
+    void closeWeb() { runOnUiThread(() -> { main.removeCallbacks(capture); web.loadUrl("about:blank"); }); }
+
+    void touchWeb(int action, float x, float y) {
+        runOnUiThread(() -> {
+            if (action == MotionEvent.ACTION_DOWN) { downAt = SystemClock.uptimeMillis(); web.requestFocus(); }
+            MotionEvent e = MotionEvent.obtain(downAt, SystemClock.uptimeMillis(), action, x, y, 0);
+            web.dispatchTouchEvent(e);
+            e.recycle();
+        });
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        getWindow().getDecorView().setSystemUiVisibility(5894);
+    }
     long lastTs;
 
     @Override public void onCreate(Bundle b) {
@@ -44,13 +85,20 @@ public class Main extends ComponentActivity implements SensorEventListener {
         view.setEGLContextClientVersion(2);
         view.setRenderer(ui);
         view.setOnTouchListener((v, e) -> {
-            if (e.getAction() == MotionEvent.ACTION_DOWN) {
-                float x = e.getX(), y = e.getY();
-                view.queueEvent(() -> ui.tap(x, y));
-            }
+            int act = e.getActionMasked(); float x = e.getX(), y = e.getY();
+            view.queueEvent(() -> ui.touch(act, x, y));
             return true;
         });
-        setContentView(view);
+        web = new android.webkit.WebView(this);
+        web.getSettings().setJavaScriptEnabled(true);
+        web.getSettings().setDomStorageEnabled(true);
+        web.setWebViewClient(new android.webkit.WebViewClient());
+        web.setLayerType(View.LAYER_TYPE_SOFTWARE, null);
+        web.setInitialScale(150);
+        android.widget.FrameLayout root = new android.widget.FrameLayout(this);
+        root.addView(web, new android.widget.FrameLayout.LayoutParams(900, 600));
+        root.addView(view);
+        setContentView(root);
         new Thread(this::loadApps).start();
         requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1);
     }
@@ -68,6 +116,9 @@ public class Main extends ComponentActivity implements SensorEventListener {
                 HandLandmarker.HandLandmarkerOptions.builder()
                     .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
                     .setRunningMode(RunningMode.LIVE_STREAM)
+                    .setMinHandDetectionConfidence(.4f)
+                    .setMinHandPresenceConfidence(.3f)
+                    .setMinTrackingConfidence(.3f)
                     .setNumHands(prefs.getInt("hands", 0) == 0 ? 2 : 1)
                     .setResultListener((res, img) -> {
                         float[][] out = new float[2][];
@@ -96,6 +147,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .setTargetRotation(getWindowManager().getDefaultDisplay().getRotation())
                     .build();
+                analysis = a;
                 a.setAnalyzer(camThread, img -> {
                     try {
                         Bitmap raw = img.toBitmap();
@@ -236,9 +288,13 @@ public class Main extends ComponentActivity implements SensorEventListener {
     public void onSensorChanged(SensorEvent e) {
         float[] r = new float[9], out = new float[9];
         SensorManager.getRotationMatrixFromVector(r, e.values);
-        boolean flip = getWindowManager().getDefaultDisplay().getRotation() == Surface.ROTATION_270;
-        SensorManager.remapCoordinateSystem(r, flip ? SensorManager.AXIS_MINUS_Y : SensorManager.AXIS_Y,
-            flip ? SensorManager.AXIS_X : SensorManager.AXIS_MINUS_X, out);
+        int turn = getWindowManager().getDefaultDisplay().getRotation();
+        if (analysis != null) analysis.setTargetRotation(turn);
+        int x = turn == Surface.ROTATION_0 ? SensorManager.AXIS_X : turn == Surface.ROTATION_90 ? SensorManager.AXIS_Y
+            : turn == Surface.ROTATION_180 ? SensorManager.AXIS_MINUS_X : SensorManager.AXIS_MINUS_Y;
+        int y = turn == Surface.ROTATION_0 ? SensorManager.AXIS_Y : turn == Surface.ROTATION_90 ? SensorManager.AXIS_MINUS_X
+            : turn == Surface.ROTATION_180 ? SensorManager.AXIS_MINUS_Y : SensorManager.AXIS_X;
+        SensorManager.remapCoordinateSystem(r, x, y, out);
         float[] old = ui.rot;
         if (old != null && e.sensor.getType() == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
             for (int i = 0; i < 9; i++) out[i] = old[i] + (out[i] - old[i]) * .12f;
