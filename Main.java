@@ -41,9 +41,11 @@ public class Main extends ComponentActivity implements SensorEventListener {
     void askPad(int side) {
         android.widget.EditText in = new android.widget.EditText(this);
         in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        in.setText(prefs.getString("code", ""));
         new android.app.AlertDialog.Builder(this).setTitle("Enter the code on the VR phone").setView(in)
             .setPositiveButton("Connect", (d, w) -> {
                 stopVoice();
+                prefs.edit().putString("code", in.getText().toString().trim()).apply();
                 pad = new Net.Pad(this, side, in.getText().toString().trim());
                 try { ProcessCameraProvider.getInstance(this).get().unbindAll(); } catch (Exception ignored) {}
                 setContentView(pad);

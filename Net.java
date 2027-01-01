@@ -45,6 +45,7 @@ public class Net {
         Pad(Context c, int side, String code) {
             super(c);
             this.side = side;
+            setKeepScreenOn(true);
             new Thread(() -> {
                 try (DatagramSocket s = new DatagramSocket()) {
                     s.setBroadcast(true);
@@ -105,6 +106,7 @@ public class Net {
                 } else b |= ty > h * .58f ? 1 : 2;
             }
             jx = x; jy = y;
+            if ((b & ~held) != 0) performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
             tapped |= b & ~held;
             held = b;
             invalidate();

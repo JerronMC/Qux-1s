@@ -19,7 +19,7 @@ public class Ui implements GLSurfaceView.Renderer {
     }
 
     static final String[][] OPTS = {
-        {"bg", "Background", "Passthrough", "Beach", "Baseplate", "GrassLand", "Space", "Sunset", "Neon", "Mountains", "Snow", "Desert"},
+        {"bg", "Background", "Passthrough", "Beach", "Baseplate", "GrassLand", "Space", "Sunset", "Neon", "Mountains", "Snow", "Desert", "Ocean", "Aurora"},
         {"color", "Hand Line", "Cyan", "White", "Green", "Pink"},
         {"size", "UI Size", "Medium", "Large", "Small"},
         {"dist", "UI Distance", "Normal", "Far", "Near"},
@@ -33,6 +33,8 @@ public class Ui implements GLSurfaceView.Renderer {
         {"look", "VR Hands", "Drawn", "Real"},
         {"style", "Hand Style", "Glass", "Solid", "Neon", "Skeleton"},
         {"gpu", "Tracking", "Standard", "Fast GPU"},
+        {"split", "Split Screen", "Off", "On"},
+        {"gfx", "Graphics", "Balanced", "Sharp", "Fast"},
     };
     static final float[][] COLORS = {{.2f, .9f, 1}, {1, 1, 1}, {.3f, 1, .4f}, {1, .4f, .8f}};
     static final int[][] BONES = {{0,1},{1,2},{2,3},{3,4},{0,5},{5,6},{6,7},{7,8},{5,9},{9,10},{10,11},{11,12},{9,13},{13,14},{14,15},{15,16},{13,17},{17,18},{18,19},{19,20},{0,17}};
@@ -49,6 +51,9 @@ public class Ui implements GLSurfaceView.Renderer {
         {"Wiki", "https://en.m.wikipedia.org"}, {"Maps", "https://www.openstreetmap.org"},
         {"Calc", "<input id=d style='width:90%;font-size:40px'><div id=k></div><script>for(let c of '789/456*123-0.=+C'){let b=document.createElement('button');b.textContent=c;b.style='width:22%;height:60px;font-size:30px';b.onclick=()=>{d.value=c=='C'?'':c=='='?eval(d.value):d.value+c};k.append(b)}</script>"},
         {"Paint", "<canvas id=c width=580 height=370 style='border:2px solid;touch-action:none'></canvas><script>let g=c.getContext('2d');g.lineWidth=6;g.lineCap='round';c.onpointerdown=e=>{g.beginPath();g.moveTo(e.offsetX,e.offsetY)};c.onpointermove=e=>{if(e.buttons||e.pressure){g.lineTo(e.offsetX,e.offsetY);g.stroke()}}</script>"},
+        {"Music", "https://open.spotify.com"},
+        {"Piano", "<div id=k></div><script>let a=new AudioContext();[262,294,330,349,392,440,494,523].forEach((f,i)=>{let b=document.createElement('button');b.textContent='CDEFGABC'[i];b.style='width:11%;height:300px';b.onpointerdown=()=>{a.resume();let o=a.createOscillator(),g=a.createGain();o.frequency.value=f;o.connect(g).connect(a.destination);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+1);o.start();o.stop(a.currentTime+1)};k.append(b)})</script>"},
+        {"Timer", "<h1 id=t style='font-size:90px'>0.0</h1><button style='font-size:50px' onclick='if(i){clearInterval(i);i=0}else{let s=Date.now()-n;i=setInterval(()=>{n=Date.now()-s;t.textContent=(n/1000).toFixed(1)},50)}'>Start / Stop</button><script>var i=0,n=0</script>"},
         {"Clock", "<h1 id=t style='font-size:80px'></h1><script>setInterval(()=>t.textContent=new Date().toLocaleTimeString(),200)</script>"},
     };
     final Random rnd = new Random();
@@ -79,7 +84,9 @@ public class Ui implements GLSurfaceView.Renderer {
     String shownMsg;
     Bitmap uploaded;
     int mode = 7, page, W, H, prog, bgProg, camTex;
-    float walkX, walkZ, turn;
+    float walkX, walkZ, turn, scale = 1;
+    int SW, SH, fbo, fboTex;
+    boolean resize, split;
     final int[] was = new int[2];
     float yaw, dx, dy, dw = 1, dh = 1;
     boolean recentre;
@@ -95,12 +102,21 @@ public class Ui implements GLSurfaceView.Renderer {
         Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setShader(new LinearGradient(0, 0, 256, 256, 0xF03A4668, 0xE6141826, Shader.TileMode.CLAMP));
-        c.drawRoundRect(6, 6, 250, 250, 56, 56, p);
+        // frosted glass panel with its own accent colour
+        int accent = Color.HSVToColor(new float[]{180 + Math.abs(label.hashCode() % 150), .75f, 1});
+        int rgb = accent & 0x00FFFFFF;
+        p.setShader(new LinearGradient(0, 0, 0, 256, 0xE6303A58, 0xF00B0E1A, Shader.TileMode.CLAMP));
+        c.drawRoundRect(8, 8, 248, 248, 60, 60, p);
+        p.setShader(new RadialGradient(128, 260, 190, 0x88000000 | rgb, rgb, Shader.TileMode.CLAMP));
+        c.drawRoundRect(8, 8, 248, 248, 60, 60, p);
+        p.setShader(new LinearGradient(0, 8, 0, 120, 0x40FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
+        c.drawRoundRect(16, 14, 240, 120, 52, 52, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(5);
+        p.setShader(new LinearGradient(0, 0, 256, 256, new int[]{0xDDFFFFFF, 0x22FFFFFF, accent}, null, Shader.TileMode.CLAMP));
+        c.drawRoundRect(8, 8, 248, 248, 60, 60, p);
         p.setShader(null);
-        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4); p.setColor(0x66FFFFFF);
-        c.drawRoundRect(6, 6, 250, 250, 56, 56, p);
         p.setStyle(Paint.Style.FILL);
+        p.setShadowLayer(8, 0, 4, 0xAA000000);
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
         if (icon != null) {
@@ -133,7 +149,7 @@ public class Ui implements GLSurfaceView.Renderer {
         if (m != 0 && mode == 0) recentre = true;
         if (mode == 5 && m != 5) app.closeWeb();
         mode = m; page = 0; dirty = true;
-        say(m == 0 ? "Say \"Qux Open\"" : m == 3 ? "Pick a game" : m == 4 ? "Use your index finger" : m == 5 ? "Pinch to tap, pinch and move to scroll" : m == 6 ? "VR Apps" : m == 7 ? "Choose how to play" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
+        say(m == 0 ? "Say \"Qux Open\"" : m == 3 ? "Pick a game" : m == 4 ? "Use your index finger" : m == 5 ? "Pinch to tap, pinch and move to scroll" : m == 6 ? "VR Apps" : m == 7 ? "2sBeta · Choose how to play" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
     }
 
     void add(Btn b, float x, float y, float w, float h) { b.x = x; b.y = y; b.w = w; b.h = h; b.born = SystemClock.uptimeMillis() + shown.size() * 25; shown.add(b); }
@@ -163,18 +179,18 @@ public class Ui implements GLSurfaceView.Renderer {
             for (int i = 0; i < OPTS.length; i++) list.add(button("opt" + i, OPTS[i][1] + "\n" + OPTS[i][2 + get(OPTS[i][0])]));
             list.add(button("recentre", "Recenter"));
             list.add(button("menu", "Main\nMenu"));
-            grid(list, tall ? 4 : 8, tall ? .36f : .47f, tall ? .7f : .25f);
+            grid(list, tall ? 4 : 10, tall ? .36f : .42f, tall ? .7f : .25f);
         } else if (mode == 3) {
-            String[] games = {"Bubble\nPop", "Dodge\nBalls", "Star\nCatch", "Quick\nTap"};
+            String[] games = {"Bubble\nPop", "Dodge\nBalls", "Star\nCatch", "Quick\nTap", "Bubble\nRush"};
             for (int i = 0; i < games.length; i++) list.add(button("game" + i, games[i]));
-            grid(list, tall ? 2 : 4, .55f, tall ? .3f : 0);
+            grid(list, tall ? 2 : 5, .55f, tall ? .3f : 0);
         } else if (mode == 7) {
             String[] id = {"m_hand", "m_ctrl", "m_right", "m_left"}, text = {"Hand\nTracking VR", "Controller\nVR", "Be Right\nController", "Be Left\nController"};
             for (int i = 0; i < 4; i++) list.add(button(id[i], text[i]));
             grid(list, tall ? 2 : 4, .6f, tall ? .3f : 0);
         } else if (mode == 6) {
             for (int i = 0; i < WEB.length; i++) list.add(button("web" + i, WEB[i][0]));
-            grid(list, tall ? 3 : 4, .45f, tall ? .5f : .25f);
+            grid(list, tall ? 3 : 5, .45f, tall ? .5f : .25f);
         }
         if (mode != 0) add(button("close", "Close"), 0, low, .34f, .34f);
     }
@@ -190,6 +206,8 @@ public class Ui implements GLSurfaceView.Renderer {
 
     boolean fingerWin;
     void touch(int action, float x, float y) {
+        if (split) x %= SW / 2f;
+        x *= scale; y *= scale;
         if (action == 0) { fingerWin = inWin(x, y); if (!fingerWin) tap(x, y); }
         if (fingerWin && action <= 3) web(action, x, y);
     }
@@ -212,11 +230,20 @@ public class Ui implements GLSurfaceView.Renderer {
         else if (b.id.equals("prev")) { page--; dirty = true; }
         else if (b.id.equals("next")) { page++; dirty = true; }
         else if (b.id.equals("recentre")) recentre = true;
-        else if (b.id.equals("app")) app.launch(b.app);
+        else if (b.id.equals("app")) {
+            String pk = b.app.getPackageName(), url = null;
+            String[][] sites = {{"youtube", "https://m.youtube.com"}, {"chrome", "https://www.google.com"}, {"apps.maps", "https://maps.google.com"},
+                {"spotify", "https://open.spotify.com"}, {"facebook", "https://m.facebook.com"}, {"instagram", "https://www.instagram.com"},
+                {"musically", "https://www.tiktok.com"}, {"trill", "https://www.tiktok.com"}};
+            for (String[] site : sites) if (pk.contains(site[0])) url = site[1];
+            if (url == null) app.launch(b.app);
+            else { open(5); app.openWeb(url); }
+        }
         else if (b.id.startsWith("opt")) {
             String[] o = OPTS[Integer.parseInt(b.id.substring(3))];
             app.prefs.edit().putInt(o[0], (get(o[0]) + 1) % (o.length - 2)).apply();
             dirty = true;
+            if (o[0].equals("split") || o[0].equals("gfx")) resize = true;
             if (o[0].equals("cam")) app.runOnUiThread(app::startCamera);
             if (o[0].equals("hands") || o[0].equals("gpu")) app.runOnUiThread(app::resetHands);
             if (o[0].equals("voice")) app.runOnUiThread(app::startVoice);
@@ -289,8 +316,9 @@ public class Ui implements GLSurfaceView.Renderer {
             "if(k==4){col=vec3(.01,.01,.05)+step(.995,h(floor(r.xy*150.)+floor(r.z*150.)));}" +
             "else{vec3 top=k==6?vec3(.02,0.,.08):k==5?vec3(.2,.1,.4):vec3(.25,.55,.95);vec3 hor=k==6?vec3(.55,.05,.5):k==5?vec3(1.,.5,.25):vec3(.75,.88,1.);" +
             "col=mix(hor,top,clamp(r.y*2.,0.,1.));if(k==5)col+=vec3(1.,.8,.4)*step(.995,dot(r,normalize(vec3(0.,.08,-1.))));" +
-            "if(k!=6&&r.y>0.)col=mix(col,k==5?vec3(1.,.7,.6):vec3(1.),smoothstep(.45,.8,fb(r.xz/(r.y+.15)*1.5))*.8);" +
-            "if(k>=7){float a=atan(r.x,-r.z);float m=(k==9?.04:.08)+(k==9?.08:.25)*fb(vec2(a*3.,1.));if(r.y<m&&r.y>=0.){col=k==9?vec3(.75,.45,.25):mix(vec3(.25,.32,.45),vec3(.95),step(m*.7,r.y));}}" +
+            "if(k==11&&r.y>0.){float w=exp(-9.*abs(r.y-.3-.25*fb(r.xz*3.)));col=vec3(.01,.02,.08)+vec3(.1,.9,.5)*w*(.5+.5*n(r.xz*14.))+step(.995,h(floor(r.xz/(r.y+.3)*90.)));}" +
+            "if(k!=6&&k!=11&&r.y>0.)col=mix(col,k==5?vec3(1.,.7,.6):vec3(1.),smoothstep(.45,.8,fb(r.xz/(r.y+.15)*1.5))*.8);" +
+            "if(k>=7&&k<=9){float a=atan(r.x,-r.z);float m=(k==9?.04:.08)+(k==9?.08:.25)*fb(vec2(a*3.,1.));if(r.y<m&&r.y>=0.){col=k==9?vec3(.75,.45,.25):mix(vec3(.25,.32,.45),vec3(.95),step(m*.7,r.y));}}" +
             "if(r.y<0.){vec2 p=r.xz*(1.6/-r.y),q=p+o;vec3 g;" +
             "if(k==1){float w=q.y+sin(q.x*.7)*.6;g=w<-9.?vec3(.05,.45,.65)+.08*sin(w*2.):w<-8.4?vec3(.95):vec3(.93,.82,.58)+.05*h(floor(q*8.));}" +
             "else if(k==2){vec2 a=abs(fract(q)-.5);g=vec3(.4)+.08*step(length(a),.25)-.15*step(.47,max(a.x,a.y));}" +
@@ -299,8 +327,10 @@ public class Ui implements GLSurfaceView.Renderer {
             "else if(k==7){g=mix(vec3(.16,.35,.12),vec3(.4,.5,.2),fb(q*.7))*(.8+.4*n(q*9.));}" +
             "else if(k==8){g=mix(vec3(.75,.82,.92),vec3(1.),fb(q));}" +
             "else if(k==9){g=mix(vec3(.75,.5,.28),vec3(.95,.75,.45),fb(q*.4+sin(q.x+q.y*.3)*.2));}" +
+            "else if(k==10){float w=fb(q*1.3)+fb(q*.4);g=mix(vec3(.0,.18,.35),vec3(.1,.55,.65),w*.7)+step(.82,n(q*5.+w*3.))*.3;}" +
+            "else if(k==11){g=mix(vec3(.08,.12,.2),vec3(.16,.22,.32),fb(q));}" +
             "else g=vec3(.18,.08,.12);" +
-            "col=mix(g,hor,smoothstep(10.,45.,length(p)));}}gl_FragColor=vec4(col,1.);}");
+            "col=mix(g,hor,smoothstep(10.,45.,length(p)));if(k==11)col=mix(g,vec3(.01,.02,.08),smoothstep(6.,30.,length(p)));}}gl_FragColor=vec4(col,1.);}");
         handProg = shader("attribute vec3 p;uniform mat4 m;varying vec2 s;void main(){s=p.xy;gl_Position=m*vec4(p,1.);}",
             "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
             "uniform sampler2D x;uniform vec4 seg[24];uniform float rad[24];uniform vec4 r;uniform vec3 c;uniform vec2 skin;uniform float size,key,sty;varying vec2 s;" +
@@ -314,21 +344,57 @@ public class Ui implements GLSurfaceView.Renderer {
             "float al=key>1.5?(sty<.5?.6:sty<1.5?1.:sty<2.5?.12:0.):1.;float hand=(1.-smoothstep(-1.5,1.5,d))*m*al;" +
             "float line=1.-smoothstep(size*.012,size*.03,abs(d-size*.025));" +
             "float glow=.6*exp(-max(d,0.)/(size*.12))*smoothstep(-2.,2.,d);" +
-            "vec4 o=vec4(p*hand,hand);o=mix(o,vec4(mix(c,vec3(1.),.35),1.),line);" +
+            "vec4 o=vec4(p*hand,hand);o=mix(o,vec4(mix(mix(c,c.brg,.5+.5*sin((s.x+s.y)/(size*.9))),vec3(1.),.3),1.),line);" +
             "gl_FragColor=o+vec4(c*glow,glow*.7)*(1.-o.a);}");
         pageTex = 0; pageUp = null;
+        fbo = 0;
         camTex = 0; uploaded = null; gear.tex = hint.tex = 0; shownMsg = null;
         for (Btn b : apps) b.tex = 0;
         for (Btn b : shown) b.tex = 0;
     }
 
-    public void onSurfaceChanged(GL10 g, int w, int h) {
-        W = w; H = h;
-        GLES20.glViewport(0, 0, w, h);
-        fov = w < h ? 75 : 60;
+    public void onSurfaceChanged(GL10 g, int w, int h) { SW = w; SH = h; resize = true; }
+
+    void resize() {
+        resize = false;
+        split = get("split") == 1;
+        scale = new float[]{.75f, 1, .55f}[get("gfx")];
+        W = Math.max(1, (int) (SW * scale) / (split ? 2 : 1));
+        H = Math.max(1, (int) (SH * scale));
+        fov = W < H ? 75 : 60;
         dirty = true;
-        Matrix4.perspective(proj, fov, w / (float) h);
-        android.opengl.Matrix.orthoM(ortho, 0, 0, w, h, 0, -1, 1);
+        for (Hand hand : both) hand.s = null;
+        Matrix4.perspective(proj, fov, W / (float) H);
+        android.opengl.Matrix.orthoM(ortho, 0, 0, W, H, 0, -1, 1);
+        if (fbo != 0) {
+            GLES20.glDeleteFramebuffers(1, new int[]{fbo}, 0);
+            GLES20.glDeleteTextures(1, new int[]{fboTex}, 0);
+        }
+        int[] id = new int[1];
+        GLES20.glGenTextures(1, id, 0); fboTex = id[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, W, H, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        for (int p : new int[]{GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_TEXTURE_MAG_FILTER}) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_LINEAR);
+        for (int p : new int[]{GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_TEXTURE_WRAP_T}) GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, p, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glGenFramebuffers(1, id, 0); fbo = id[0];
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0);
+    }
+
+    // draws the scene once off screen, then shows it full screen or once per eye
+    public void onDrawFrame(GL10 g) {
+        if (resize) resize();
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo);
+        GLES20.glViewport(0, 0, W, H);
+        scene(g);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glDisable(GLES20.GL_BLEND);
+        int views = split ? 2 : 1;
+        for (int i = 0; i < views; i++) {
+            GLES20.glViewport(i * SW / views, 0, SW / views, SH);
+            draw(ortho, rect(0, H, W, 0), 4, GLES20.GL_TRIANGLE_FAN, 0, fboTex, 1, 1, 1, 1);
+        }
+        GLES20.glEnable(GLES20.GL_BLEND);
     }
 
     static class Matrix4 {
@@ -364,7 +430,8 @@ public class Ui implements GLSurfaceView.Renderer {
 
     void tile(Btn b, float[] vp) {
         boolean over = b == both[0].hover || b == both[1].hover;
-        b.pop += ((over ? 1 : 0) - b.pop) * .25f;
+        b.pop += ((over ? 1 : 0) - b.pop) * .22f;
+        float bob = (float) Math.sin(SystemClock.uptimeMillis() / 900.0 + b.x * 3 + b.y * 2) * .008f;
         if (b.tex == 0) b.tex = upload(0, b.bmp);
         float size = new float[]{1.15f, 1.35f, .95f}[get("size")], dist = new float[]{2.8f, 3.5f, 2.2f}[get("dist")];
         float in01 = Math.max(0, Math.min(1, (SystemClock.uptimeMillis() - b.born) / 260f));
@@ -375,7 +442,7 @@ public class Ui implements GLSurfaceView.Renderer {
         for (int layer = 3; layer >= 0; layer--) { // stacked layers give real thickness
             android.opengl.Matrix.setIdentityM(m, 0);
             android.opengl.Matrix.rotateM(m, 0, yaw - (float) Math.toDegrees(b.x * size / dist), 0, 1, 0);
-            android.opengl.Matrix.translateM(m, 0, 0, b.y * size, -dist + b.pop * .15f - layer * .015f);
+            android.opengl.Matrix.translateM(m, 0, 0, b.y * size + bob, -dist + b.pop * .15f - layer * .015f);
             android.opengl.Matrix.multiplyMM(mvp, 0, vp, 0, m, 0);
             if (layer == 3 && b.pop > .02f) {
                 float[] c = COLORS[get("color")];
@@ -470,8 +537,8 @@ public class Ui implements GLSurfaceView.Renderer {
 
     void spawn(float[] b) {
         b[0] = W * (.1f + .8f * rnd.nextFloat());
-        b[1] = game == 0 ? H * (1.05f + rnd.nextFloat()) : -H * (.05f + rnd.nextFloat());
-        b[2] = (game == 0 ? -1 : 1) * (.2f + .25f * rnd.nextFloat());
+        b[1] = game % 4 == 0 ? H * (1.05f + rnd.nextFloat()) : -H * (.05f + rnd.nextFloat());
+        b[2] = (game % 4 == 0 ? -1 : 1) * (.2f + .25f * rnd.nextFloat()) * (game == 4 ? 2 : 1);
         if (game == 3) { b[1] = H * (.2f + .6f * rnd.nextFloat()); b[2] = 0; }
     }
 
@@ -484,14 +551,14 @@ public class Ui implements GLSurfaceView.Renderer {
             boolean hit = false;
             for (Hand h : both) if (h.s != null && Math.hypot(h.s[16] - b[0], h.s[17] - b[1]) < rad * 1.2f) hit = true;
             if (hit) { if (game == 1) lives--; else score++; app.feedback(); spawn(b); }
-            else if (game == 0 ? b[1] < -rad : game != 3 && b[1] > H + rad) { if (game == 1) score++; spawn(b); }
-            if (game == 0) ring(b[0], b[1], rad, 1, rad * .12f);
+            else if (game % 4 == 0 ? b[1] < -rad : game != 3 && b[1] > H + rad) { if (game == 1) score++; spawn(b); }
+            if (game % 4 == 0) ring(b[0], b[1], rad, 1, rad * .12f);
             else capsule(b[0], b[1], b[0], b[1], rad, 1, game == 1 ? new float[]{1, .25f, .2f} : game == 2 ? new float[]{1, .85f, .2f} : new float[]{.3f, 1, .5f});
         }
         say(game != 1 ? "Score " + score + " · " + (gameEnd - now + 999) / 1000 + "s" : "Score " + score + " · Lives " + lives);
     }
 
-    public void onDrawFrame(GL10 g) {
+    void scene(GL10 g) {
         if (dirty) rebuild();
         GLES20.glClearColor(0, 0, 0, 1);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
@@ -648,13 +715,13 @@ public class Ui implements GLSurfaceView.Renderer {
 
         Btn on = palm ? null : hit(x, y);
         if (on != h.hover) { h.hover = on; h.hoverStart = now; }
-        if (ratio > .5f) h.aim = on;
+        if (ratio > .55f) h.aim = on;
         capsule(x, y, x, y, H * (h.pinched ? .012f : .018f), 1, c);
-        if (!h.pinched && ratio < .28f) {
+        if (!h.pinched && ratio < .34f) {
             h.pinched = true; h.downX = x;
             if (h.aim != null) click(h.aim, x, y, now);
             else if (inWin(x, y)) { h.win = true; h.px = h.sx = x; h.py = h.sy = y; web(0, x, y); }
-        } else if (h.pinched && ratio > .45f) { h.pinched = false; if (h.win) web(1, h.px, h.py); h.win = false; }
+        } else if (h.pinched && ratio > .5f) { h.pinched = false; if (h.win) web(1, h.px, h.py); h.win = false; }
         else if (h.pinched && h.win) {
             if (Math.hypot(x - h.sx, y - h.sy) > H * .03f) { h.px = x; h.py = y; web(2, x, y); }
         }
