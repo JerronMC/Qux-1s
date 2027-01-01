@@ -1,0 +1,227 @@
+package com.qux.one;
+
+import android.Manifest;
+import android.content.*;
+import android.content.pm.ResolveInfo;
+import android.graphics.*;
+import android.graphics.drawable.Drawable;
+import android.hardware.*;
+import android.media.AudioManager;
+import android.opengl.GLSurfaceView;
+import android.os.*;
+import android.speech.*;
+import android.view.*;
+import androidx.activity.ComponentActivity;
+import androidx.camera.core.*;
+import androidx.camera.lifecycle.ProcessCameraProvider;
+import androidx.core.content.ContextCompat;
+import com.google.mediapipe.framework.image.BitmapImageBuilder;
+import com.google.mediapipe.tasks.components.containers.NormalizedLandmark;
+import com.google.mediapipe.tasks.core.BaseOptions;
+import com.google.mediapipe.tasks.vision.core.RunningMode;
+import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class Main extends ComponentActivity implements SensorEventListener {
+    GLSurfaceView view;
+    Ui ui;
+    SharedPreferences prefs;
+    final ExecutorService camThread = Executors.newSingleThreadExecutor();
+    final Handler main = new Handler(Looper.getMainLooper());
+    final Runnable listen = this::listenNow;
+    HandLandmarker hands;
+    SpeechRecognizer speech;
+    boolean resumed;
+    long lastTs;
+
+    @Override public void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        prefs = getSharedPreferences("qux", 0);
+        ui = new Ui(this);
+        view = new GLSurfaceView(this);
+        view.setEGLContextClientVersion(2);
+        view.setRenderer(ui);
+        view.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                float x = e.getX(), y = e.getY();
+                view.queueEvent(() -> ui.tap(x, y));
+            }
+            return true;
+        });
+        setContentView(view);
+        new Thread(this::loadApps).start();
+        requestPermissions(new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO}, 1);
+    }
+
+    @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) {
+        super.onRequestPermissionsResult(c, p, r);
+        if (checkSelfPermission(Manifest.permission.CAMERA) == 0) startCamera();
+        else ui.say("Camera permission is required. Enable it in Settings.");
+        startVoice();
+    }
+
+    void startCamera() {
+        try {
+            if (hands == null) hands = HandLandmarker.createFromOptions(this,
+                HandLandmarker.HandLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
+                    .setRunningMode(RunningMode.LIVE_STREAM)
+                    .setNumHands(1)
+                    .setResultListener((res, img) -> {
+                        float[] pts = null;
+                        if (!res.landmarks().isEmpty()) {
+                            pts = new float[42];
+                            List<NormalizedLandmark> l = res.landmarks().get(0);
+                            for (int i = 0; i < 21; i++) { pts[i * 2] = l.get(i).x(); pts[i * 2 + 1] = l.get(i).y(); }
+                        }
+                        ui.hand = pts;
+                    })
+                    .setErrorListener(e -> ui.say("Hand tracking error"))
+                    .build());
+        } catch (Exception e) { ui.say("Hand tracking unavailable. Touch still works."); }
+
+        com.google.common.util.concurrent.ListenableFuture<ProcessCameraProvider> f = ProcessCameraProvider.getInstance(this);
+        f.addListener(() -> {
+            try {
+                ProcessCameraProvider provider = f.get();
+                boolean front = prefs.getInt("cam", 0) == 1;
+                ImageAnalysis a = new ImageAnalysis.Builder()
+                    .setTargetResolution(new android.util.Size(640, 480))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setTargetRotation(getWindowManager().getDefaultDisplay().getRotation())
+                    .build();
+                a.setAnalyzer(camThread, img -> {
+                    try {
+                        Bitmap raw = img.toBitmap();
+                        Matrix m = new Matrix();
+                        m.postRotate(img.getImageInfo().getRotationDegrees());
+                        if (front) m.postScale(-1, 1);
+                        Bitmap bmp = Bitmap.createBitmap(raw, 0, 0, raw.getWidth(), raw.getHeight(), m, true);
+                        ui.frame = bmp;
+                        long ts = Math.max(lastTs + 1, SystemClock.uptimeMillis());
+                        lastTs = ts;
+                        if (hands != null) hands.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
+                    } finally { img.close(); }
+                });
+                provider.unbindAll();
+                provider.bindToLifecycle(this, front ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA, a);
+            } catch (Exception e) { ui.say("Camera could not start"); }
+        }, ContextCompat.getMainExecutor(this));
+    }
+
+    void startVoice() {
+        stopVoice();
+        if (!resumed || prefs.getInt("voice", 0) == 1 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != 0) return;
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { ui.say("No speech service. Tap the screen with no button to open."); return; }
+        speech = SpeechRecognizer.createSpeechRecognizer(this);
+        speech.setRecognitionListener(new RecognitionListener() {
+            public void onResults(Bundle b) { heard(b); again(); }
+            public void onPartialResults(Bundle b) { if (heard(b)) again(); }
+            public void onError(int e) { main.postDelayed(() -> mute(false), 300); again(); }
+            public void onReadyForSpeech(Bundle b) { main.postDelayed(() -> mute(false), 300); }
+            public void onBeginningOfSpeech() {}
+            public void onRmsChanged(float v) {}
+            public void onBufferReceived(byte[] b) {}
+            public void onEndOfSpeech() {}
+            public void onEvent(int a, Bundle b) {}
+        });
+        listenNow();
+    }
+
+    void listenNow() {
+        if (speech == null) return;
+        mute(true);
+        speech.cancel();
+        speech.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5));
+    }
+
+    void again() { main.removeCallbacks(listen); main.postDelayed(listen, 500); }
+
+    void stopVoice() {
+        main.removeCallbacks(listen);
+        if (speech != null) { speech.destroy(); speech = null; }
+        mute(false);
+    }
+
+    void mute(boolean on) {
+        ((AudioManager) getSystemService(AUDIO_SERVICE)).adjustStreamVolume(AudioManager.STREAM_MUSIC,
+            on ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
+    }
+
+    // "Qux" is not a dictionary word, so accept what recognizers usually hear instead
+    boolean heard(Bundle b) {
+        ArrayList<String> list = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (list == null) return false;
+        for (String s : list) {
+            String t = s.toLowerCase(Locale.US);
+            if (!t.matches(".*\\b(qux|quux|kux|cux|cooks?|cox|quacks?|quix|quick|ques?|cues?|queue ?x|q ?x|box|books|bucks|ducks|crux)\\b.*")) continue;
+            if (t.contains("open")) { view.queueEvent(() -> ui.open(1)); return true; }
+            if (t.contains("close")) { view.queueEvent(() -> ui.open(0)); return true; }
+        }
+        return false;
+    }
+
+    void loadApps() {
+        Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> found = getPackageManager().queryIntentActivities(i, 0);
+        Collections.sort(found, new ResolveInfo.DisplayNameComparator(getPackageManager()));
+        for (ResolveInfo r : found) {
+            if (r.activityInfo.packageName.equals(getPackageName())) continue;
+            Bitmap bmp = Ui.card(r.loadLabel(getPackageManager()).toString(), r.loadIcon(getPackageManager()));
+            ComponentName cn = new ComponentName(r.activityInfo.packageName, r.activityInfo.name);
+            ui.apps.add(new Ui.Btn("app", bmp, cn));
+        }
+        ui.dirty = true;
+    }
+
+    void launch(ComponentName cn) {
+        runOnUiThread(() -> {
+            try { startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                    .setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+            catch (Exception e) { ui.say("Can't open that app"); }
+        });
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        view.onResume();
+        getWindow().getDecorView().setSystemUiVisibility(5894);
+        SensorManager s = (SensorManager) getSystemService(SENSOR_SERVICE);
+        Sensor g = s.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        if (g != null) s.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME);
+        startVoice();
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        stopVoice();
+        ((SensorManager) getSystemService(SENSOR_SERVICE)).unregisterListener(this);
+        view.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onDestroy() {
+        camThread.execute(() -> { if (hands != null) { hands.close(); hands = null; } });
+        camThread.shutdown();
+        super.onDestroy();
+    }
+
+    public void onSensorChanged(SensorEvent e) {
+        float[] r = new float[9], out = new float[9];
+        SensorManager.getRotationMatrixFromVector(r, e.values);
+        boolean flip = getWindowManager().getDefaultDisplay().getRotation() == Surface.ROTATION_270;
+        SensorManager.remapCoordinateSystem(r, flip ? SensorManager.AXIS_MINUS_Y : SensorManager.AXIS_Y,
+            flip ? SensorManager.AXIS_X : SensorManager.AXIS_MINUS_X, out);
+        ui.rot = out;
+    }
+
+    public void onAccuracyChanged(Sensor s, int a) {}
+}
