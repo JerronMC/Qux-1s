@@ -33,6 +33,24 @@ public class Main extends ComponentActivity implements SensorEventListener {
     HandLandmarker hands;
     SpeechRecognizer speech;
     boolean resumed;
+    Net.Host host;
+    Net.Pad pad;
+
+    void startHost() { if (host == null) { host = new Net.Host(); host.start(); } }
+
+    void askPad(int side) {
+        android.widget.EditText in = new android.widget.EditText(this);
+        in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        new android.app.AlertDialog.Builder(this).setTitle("Enter the code on the VR phone").setView(in)
+            .setPositiveButton("Connect", (d, w) -> {
+                stopVoice();
+                pad = new Net.Pad(this, side, in.getText().toString().trim());
+                try { ProcessCameraProvider.getInstance(this).get().unbindAll(); } catch (Exception ignored) {}
+                setContentView(pad);
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    @Override public void onBackPressed() { if (pad != null) recreate(); else super.onBackPressed(); }
     android.webkit.WebView web;
     ImageAnalysis analysis;
     final Bitmap[] shots = new Bitmap[2];
@@ -114,7 +132,8 @@ public class Main extends ComponentActivity implements SensorEventListener {
         try {
             if (hands == null) hands = HandLandmarker.createFromOptions(this,
                 HandLandmarker.HandLandmarkerOptions.builder()
-                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task")
+                        .setDelegate(prefs.getInt("gpu", 0) == 1 ? com.google.mediapipe.tasks.core.Delegate.GPU : com.google.mediapipe.tasks.core.Delegate.CPU).build())
                     .setRunningMode(RunningMode.LIVE_STREAM)
                     .setMinHandDetectionConfidence(.4f)
                     .setMinHandPresenceConfidence(.3f)
@@ -183,6 +202,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
 
     void startVoice() {
         stopVoice();
+        if (pad != null) return;
         if (!resumed || prefs.getInt("voice", 0) == 1 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) != 0) return;
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { ui.say("No speech service. Tap the screen with no button to open."); return; }
         speech = SpeechRecognizer.createSpeechRecognizer(this);
@@ -280,6 +300,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
     }
 
     @Override protected void onDestroy() {
+        if (host != null) host.close();
         camThread.execute(() -> { if (hands != null) { hands.close(); hands = null; } });
         camThread.shutdown();
         super.onDestroy();
