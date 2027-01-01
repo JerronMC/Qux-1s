@@ -79,6 +79,8 @@ public class Main extends ComponentActivity implements SensorEventListener {
         });
     }
 
+    void scrollWeb(int by) { runOnUiThread(() -> web.scrollBy(0, by)); }
+
     void closeWeb() { runOnUiThread(() -> { main.removeCallbacks(capture); web.loadUrl("about:blank"); }); }
 
     void touchWeb(int action, float x, float y) {

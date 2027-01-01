@@ -23,7 +23,8 @@ public class Ui implements GLSurfaceView.Renderer {
         {"color", "Hand Line", "Cyan", "White", "Green", "Pink"},
         {"size", "UI Size", "Medium", "Large", "Small"},
         {"dist", "UI Distance", "Normal", "Far", "Near"},
-        {"click", "Click", "Pinch", "Pinch + Hold"},
+        {"click", "Click", "Point", "Pinch", "Pinch + Hold"},
+        {"avatar", "Arms + Head", "On", "Off"},
         {"smooth", "Smoothing", "Normal", "High", "Low"},
         {"track", "Head Track", "On", "Off"},
         {"cam", "Camera", "Back", "Front"},
@@ -55,6 +56,16 @@ public class Ui implements GLSurfaceView.Renderer {
         {"Piano", "<div id=k></div><script>let a=new AudioContext();[262,294,330,349,392,440,494,523].forEach((f,i)=>{let b=document.createElement('button');b.textContent='CDEFGABC'[i];b.style='width:11%;height:300px';b.onpointerdown=()=>{a.resume();let o=a.createOscillator(),g=a.createGain();o.frequency.value=f;o.connect(g).connect(a.destination);g.gain.exponentialRampToValueAtTime(.001,a.currentTime+1);o.start();o.stop(a.currentTime+1)};k.append(b)})</script>"},
         {"Timer", "<h1 id=t style='font-size:90px'>0.0</h1><button style='font-size:50px' onclick='if(i){clearInterval(i);i=0}else{let s=Date.now()-n;i=setInterval(()=>{n=Date.now()-s;t.textContent=(n/1000).toFixed(1)},50)}'>Start / Stop</button><script>var i=0,n=0</script>"},
         {"Clock", "<h1 id=t style='font-size:80px'></h1><script>setInterval(()=>t.textContent=new Date().toLocaleTimeString(),200)</script>"},
+        {"TicTacToe", "<h2 id=t>TicTacToe</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let p='X';for(let i=0;i<9;i++){B('·',b=>{if(b.textContent=='·'){b.textContent=p;p=p=='X'?'O':'X'}});if(i%3==2)k.append(document.createElement('br'))}</script>"},
+        {"RPS", "<h2 id=t>RPS</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}for(let x of ['Rock','Paper','Scissors'])B(x,()=>{let a=['Rock','Paper','Scissors'],c=Math.random()*3|0,d=(a.indexOf(x)-c+3)%3;t.textContent=a[c]+': '+['Draw','You win','You lose'][d]})</script>"},
+        {"Dice", "<h2 id=t>Dice</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}B('Roll',()=>t.textContent=1+Math.random()*6|0)</script>"},
+        {"Coin", "<h2 id=t>Coin</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}B('Flip',()=>t.textContent=Math.random()<.5?'Heads':'Tails')</script>"},
+        {"Guess", "<h2 id=t>Guess</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let n=1+Math.random()*10|0;for(let i=1;i<=10;i++)B(i,()=>t.textContent=i==n?'Correct!':i<n?'Higher':'Lower')</script>"},
+        {"Math", "<h2 id=t>Math</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let a,c,s=0;function q(){a=2+Math.random()*8|0;c=2+Math.random()*8|0;t.textContent=a+' x '+c+'  Score '+s;k.innerHTML='';for(let v of [a*c,a*c+a,a*c-c].sort(()=>Math.random()-.5))B(v,()=>{if(v==a*c)s++;q()})}q()</script>"},
+        {"Counter", "<h2 id=t>Counter</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let n=0;B('+1',()=>t.textContent=++n)</script>"},
+        {"Reaction", "<h2 id=t>Reaction</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let s=0;let b=B('Start',()=>{if(s){t.textContent=(Date.now()-s)+' ms';s=0;b.textContent='Start'}else{b.textContent='Wait';setTimeout(()=>{s=Date.now();b.textContent='NOW'},1000+Math.random()*3000)}})</script>"},
+        {"Memory", "<h2 id=t>Memory</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let v=[...'AABBCCDD'].sort(()=>Math.random()-.5),o;v.forEach(x=>B('?',b=>{if(b.textContent!='?')return;b.textContent=x;if(!o)o=b;else{let a=o;o=0;if(a.textContent!=x)setTimeout(()=>{a.textContent=b.textContent='?'},700)}}))</script>"},
+        {"Colors", "<h2 id=t>Colors</h2><div id=k></div><script>function B(x,f){let b=document.createElement('button');b.textContent=x;b.style='font-size:40px;margin:6px;min-width:90px;min-height:80px';b.onclick=()=>f(b);k.append(b);return b}let c=['Red','Blue','Green'],w,s=0;function q(){w=c[Math.random()*3|0];t.textContent=c[Math.random()*3|0]+'  Score '+s;t.style.color=w}for(let x of c)B(x,()=>{if(x==w)s++;q()});q()</script>"},
     };
     final Random rnd = new Random();
 
@@ -149,7 +160,7 @@ public class Ui implements GLSurfaceView.Renderer {
         if (m != 0 && mode == 0) recentre = true;
         if (mode == 5 && m != 5) app.closeWeb();
         mode = m; page = 0; dirty = true;
-        say(m == 0 ? "Say \"Qux Open\"" : m == 3 ? "Pick a game" : m == 4 ? "Use your index finger" : m == 5 ? "Pinch to tap, pinch and move to scroll" : m == 6 ? "VR Apps" : m == 7 ? "2sBeta · Choose how to play" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
+        say(m == 0 ? "Say \"Qux Open\"" : m == 3 ? "Pick a game" : m == 4 ? "Use your index finger" : m == 5 ? "Pinch to tap, pinch and move to scroll" : m == 9 ? "Qux Horizon Store" : m == 6 ? "VR Apps" : m == 7 ? "Qux Beta.3s · Choose how to play" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
     }
 
     void add(Btn b, float x, float y, float w, float h) { b.x = x; b.y = y; b.w = w; b.h = h; b.born = SystemClock.uptimeMillis() + shown.size() * 25; shown.add(b); }
@@ -162,14 +173,21 @@ public class Ui implements GLSurfaceView.Renderer {
         for (Hand h : both) h.hover = h.aim = null;
         boolean tall = W < H;
         float low = tall ? -1.2f : -.73f;
+        if (!app.prefs.getBoolean("age13", false)) {
+            add(button("age", "I am 13\nor older"), -.35f, 0, .6f, .6f);
+            add(button("exit", "Exit"), .35f, 0, .6f, .6f);
+            return;
+        }
         if (mode == 1) {
             int cols = tall ? 3 : 5, per = tall ? 12 : 10;
-            int pages = Math.max(1, (apps.size() + per - 1) / per);
+            List<Integer> mine = new ArrayList<>();
+            for (int i = 0; i < WEB.length; i++) if (i < 10 || app.prefs.getBoolean("app" + i, false)) mine.add(i);
+            int pages = (mine.size() + per - 1) / per;
             page = (page + pages) % pages;
             List<Btn> list = new ArrayList<>();
-            for (int i = page * per; i < apps.size() && i < page * per + per; i++) list.add(apps.get(i));
+            for (int n = page * per; n < mine.size() && n < page * per + per; n++) list.add(button("web" + mine.get(n), WEB[mine.get(n)][0]));
             grid(list, cols, tall ? .45f : .55f, tall ? .7f : .3f);
-            String[] id = {"prev", "close", "next", "games", "vr"}, text = {"<", "Close\n" + (page + 1) + "/" + pages, ">", "Games", "VR\nApps"};
+            String[] id = {"prev", "close", "next", "games", "store"}, text = {"<", "Close\n" + (page + 1) + "/" + pages, ">", "Games", "Qux\nStore"};
             float gap = tall ? .27f : .45f;
             for (int i = 0; i < 5; i++) add(button(id[i], text[i]), (i - 2) * gap, low, gap * .9f, gap * .9f);
             return;
@@ -184,6 +202,9 @@ public class Ui implements GLSurfaceView.Renderer {
             String[] games = {"Bubble\nPop", "Dodge\nBalls", "Star\nCatch", "Quick\nTap", "Bubble\nRush"};
             for (int i = 0; i < games.length; i++) list.add(button("game" + i, games[i]));
             grid(list, tall ? 2 : 5, .55f, tall ? .3f : 0);
+        } else if (mode == 9) {
+            for (int i = 10; i < WEB.length; i++) list.add(button("get" + i, WEB[i][0] + "\n" + (app.prefs.getBoolean("app" + i, false) ? "Open" : "Get")));
+            grid(list, tall ? 3 : 5, .55f, tall ? .7f : .25f);
         } else if (mode == 7) {
             String[] id = {"m_hand", "m_ctrl", "m_right", "m_left"}, text = {"Hand\nTracking VR", "Controller\nVR", "Be Right\nController", "Be Left\nController"};
             for (int i = 0; i < 4; i++) list.add(button(id[i], text[i]));
@@ -193,6 +214,10 @@ public class Ui implements GLSurfaceView.Renderer {
             grid(list, tall ? 3 : 5, .45f, tall ? .5f : .25f);
         }
         if (mode != 0) add(button("close", "Close"), 0, low, .34f, .34f);
+        if (mode == 5) {
+            add(button("up", "Scroll\nUp"), -.45f, low, .34f, .34f);
+            add(button("down", "Scroll\nDown"), .45f, low, .34f, .34f);
+        }
     }
 
     void grid(List<Btn> list, int cols, float cell, float top) {
@@ -215,14 +240,24 @@ public class Ui implements GLSurfaceView.Renderer {
     void press(Btn b) {
         if (b.id.equals("info")) return;
         app.feedback();
-        if (mode == 5) app.closeWeb();
-        if (b.id.equals("menu")) open(7);
+        if (mode == 5 && !b.id.equals("up") && !b.id.equals("down")) app.closeWeb();
+        if (b.id.equals("age")) { app.prefs.edit().putBoolean("age13", true).apply(); open(7); }
+        else if (b.id.equals("exit")) app.runOnUiThread(app::finish);
+        else if (b.id.equals("up")) app.scrollWeb(-300);
+        else if (b.id.equals("down")) app.scrollWeb(300);
+        else if (b.id.equals("store")) open(9);
+        else if (b.id.startsWith("get")) {
+            int i = Integer.parseInt(b.id.substring(3));
+            if (app.prefs.getBoolean("app" + i, false)) { open(5); app.openWeb(WEB[i][1]); }
+            else { app.prefs.edit().putBoolean("app" + i, true).apply(); dirty = true; }
+        }
+        else if (b.id.equals("menu")) open(7);
         else if (b.id.equals("m_hand")) open(1);
         else if (b.id.equals("m_ctrl")) { app.startHost(); open(0); }
         else if (b.id.equals("m_right")) app.runOnUiThread(() -> app.askPad(0));
         else if (b.id.equals("m_left")) app.runOnUiThread(() -> app.askPad(1));
         else if (b.id.equals("vr")) open(6);
-        else if (b.id.startsWith("web")) { open(5); app.openWeb(WEB[b.id.charAt(3) - '0'][1]); }
+        else if (b.id.startsWith("web")) { open(5); app.openWeb(WEB[Integer.parseInt(b.id.substring(3))][1]); }
         else if (b.id.equals("gear")) open(mode == 2 ? 0 : 2);
         else if (b.id.equals("close")) open(0);
         else if (b.id.equals("games")) open(3);
@@ -641,6 +676,12 @@ public class Ui implements GLSurfaceView.Renderer {
         track(both[0], first, dt, now);
         track(both[1], second, dt, now);
 
+        if (get("avatar") == 0 && get("bg") != 0) { // your head, mirrored
+            float hr = Math.min(W, H) * .07f, hx = W - hr * 1.6f, hy = hr * 1.6f, look = inv[6] * hr * .4f;
+            float[] skin = COLORS[get("color")], dark = {.05f, .07f, .12f};
+            capsule(hx, hy, hx, hy, hr, 1, skin);
+            capsule(hx - hr * .65f - look, hy - hr * .1f, hx + hr * .65f - look, hy - hr * .1f, hr * .25f, 1, dark);
+        }
         if (app.host != null) controllers(inv, dt);
         float age = (now - rippleAt) / 350f;
         if (age < 1) ring(rippleX, rippleY, H * (.02f + .09f * age), 1, H * .007f * (1 - age));
@@ -699,6 +740,13 @@ public class Ui implements GLSurfaceView.Renderer {
         float follow = 1 - (float) Math.exp(-dt * (new float[]{35, 20, 60}[get("smooth")] + 40 * speed));
         for (int i = 0; i < 42; i++) h.s[i] += (h.goal[i] + h.vel[i] * H * ahead - h.s[i]) * follow; // glide every screen frame
         float[] p = h.s, c = COLORS[get("color")];
+        if (get("avatar") == 0 && get("bg") != 0) {
+            float size = Math.max(dist(p, 0, 9), 1);
+            float ex = p[0] + (p[0] - p[18]) * 1.4f, ey = p[1] + Math.abs(p[1] - p[19]) + size;
+            float[] arm = {c[0] * .45f, c[1] * .45f, c[2] * .45f};
+            capsule(ex, ey, p[0], p[1], size * .28f, 1, arm);
+            capsule(h == both[0] ? 0 : W, H * 1.2f, ex, ey, size * .35f, 1, arm);
+        }
         drawHand(h, Math.max(dist(p, 0, 9), 1));
         if (get("style") == 3 && get("bg") != 0) for (int[] bone : BONES) capsule(p[bone[0]*2], p[bone[0]*2+1], p[bone[1]*2], p[bone[1]*2+1], H * .004f, 1, c);
         for (int tip = 4; tip <= 20; tip += 4) capsule(p[tip*2], p[tip*2+1], p[tip*2], p[tip*2+1], H * .007f, 1, c);
@@ -713,11 +761,31 @@ public class Ui implements GLSurfaceView.Renderer {
             if (part >= 1 && !h.palmDone) { h.palmDone = true; app.feedback(); open(mode == 0 ? 1 : 0); }
         } else { h.palmStart = 0; if (!palm) h.palmDone = false; }
 
+        boolean point = get("click") == 0;
+        if (point) {
+            boolean pointing = dist(p, 0, 8) > dist(p, 0, 6) * 1.15f;
+            if (!pointing || palm) { h.hover = h.aim = null; h.hoverStart = now; return; }
+            float cx = x + (x - p[10]) * 1.3f, cy = y + (y - p[11]) * 1.3f;
+            capsule(x, y, cx, cy, H * .004f, 1, c);
+            x = cx; y = cy;
+        }
         Btn on = palm ? null : hit(x, y);
         if (on != h.hover) { h.hover = on; h.hoverStart = now; }
         if (ratio > .55f) h.aim = on;
         capsule(x, y, x, y, H * (h.pinched ? .012f : .018f), 1, c);
-        if (!h.pinched && ratio < .34f) {
+        if (point) {
+            boolean page2 = on == null && inWin(x, y);
+            if (on != null || page2) {
+                if (page2 && Math.hypot(x - h.sx, y - h.sy) > H * .04f) { h.sx = x; h.sy = y; h.hoverStart = now; }
+                float part = (now - h.hoverStart) / 900f;
+                if (part > 0) ring(x, y, H * .04f, Math.min(1, part), H * .006f);
+                if (part >= 1) {
+                    h.hoverStart = now + 100000;
+                    if (on != null) click(on, x, y, now);
+                    else { web(0, x, y); web(1, x, y); app.feedback(); }
+                }
+            }
+        } else if (!h.pinched && ratio < .34f) {
             h.pinched = true; h.downX = x;
             if (h.aim != null) click(h.aim, x, y, now);
             else if (inWin(x, y)) { h.win = true; h.px = h.sx = x; h.py = h.sy = y; web(0, x, y); }
@@ -727,7 +795,7 @@ public class Ui implements GLSurfaceView.Renderer {
         }
         else if (h.pinched && h.aim == null && mode == 1 && Math.abs(x - h.downX) > H * .2f) {
             page += x < h.downX ? 1 : -1; h.downX = x; dirty = true; app.feedback();
-        } else if (!h.pinched && get("click") == 1 && h.hover != null) {
+        } else if (!h.pinched && get("click") == 2 && h.hover != null) {
             float part = (now - h.hoverStart) / 1200f;
             if (part > 0) ring(x, y, H * .04f, Math.min(1, part), H * .005f);
             if (part >= 1) { h.hoverStart = now + 100000; click(h.hover, x, y, now); }
