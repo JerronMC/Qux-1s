@@ -14,13 +14,13 @@ import javax.microedition.khronos.opengles.GL10;
 public class Ui implements GLSurfaceView.Renderer {
     static class Btn {
         final String id; Bitmap bmp; final ComponentName app;
-        int tex; float x, y, w, h, pop; float[] quad;
+        int tex; long born; float x, y, w, h, pop; float[] quad;
         Btn(String id, Bitmap bmp, ComponentName app) { this.id = id; this.bmp = bmp; this.app = app; }
     }
 
     static final String[][] OPTS = {
-        {"bg", "Background", "Passthrough", "Beach", "Baseplate", "GrassLand", "Space", "Sunset"},
-        {"color", "Hand Line", "White", "Cyan", "Green", "Pink"},
+        {"bg", "Background", "Passthrough", "Beach", "Baseplate", "GrassLand", "Space", "Sunset", "Neon"},
+        {"color", "Hand Line", "Cyan", "White", "Green", "Pink"},
         {"size", "UI Size", "Medium", "Large", "Small"},
         {"dist", "UI Distance", "Normal", "Far", "Near"},
         {"click", "Click", "Pinch", "Pinch + Hold"},
@@ -28,8 +28,10 @@ public class Ui implements GLSurfaceView.Renderer {
         {"track", "Head Track", "On", "Off"},
         {"cam", "Camera", "Back", "Front"},
         {"voice", "Voice", "On", "Off"},
+        {"hands", "Hands", "Two", "One"},
+        {"palm", "Palm Menu", "On", "Off"},
     };
-    static final float[][] COLORS = {{1, 1, 1}, {.2f, .9f, 1}, {.3f, 1, .4f}, {1, .4f, .8f}};
+    static final float[][] COLORS = {{.2f, .9f, 1}, {1, 1, 1}, {.3f, 1, .4f}, {1, .4f, .8f}};
     static final int[][] BONES = {{0,1},{1,2},{2,3},{3,4},{0,5},{5,6},{6,7},{7,8},{5,9},{9,10},{10,11},{11,12},{9,13},{13,14},{14,15},{15,16},{13,17},{17,18},{18,19},{19,20},{0,17}};
     static final int[] PALM = {0, 1, 2, 5, 9, 13, 17};
 
@@ -39,17 +41,25 @@ public class Ui implements GLSurfaceView.Renderer {
     final Btn gear = new Btn("gear", card("⚙", null), null);
     final Btn hint = new Btn("hint", null, null);
     volatile Bitmap frame;
-    volatile float[] hand, rot;
+    volatile float[] rot;
+    volatile float[][] detected;
+    static class Hand {
+        float[] s, last, vel = new float[42];
+        boolean pinched, palmDone;
+        Btn hover, aim;
+        long hoverStart, palmStart;
+        float downX;
+    }
+    final Hand[] both = {new Hand(), new Hand()};
+    float rippleX, rippleY;
+    long rippleAt, frameAt;
     volatile boolean dirty = true;
     volatile String msg = "Say \"Qux Open\"";
     String shownMsg;
     Bitmap uploaded;
     int mode, page, W, H, prog, bgProg, camTex;
     float yaw, dx, dy, dw = 1, dh = 1;
-    float[] smooth;
-    boolean pinched, recentre;
-    Btn hover, aim;
-    long hoverStart;
+    boolean recentre;
     final FloatBuffer buf = ByteBuffer.allocateDirect(4096).order(ByteOrder.nativeOrder()).asFloatBuffer();
     final float[] proj = new float[16], ortho = new float[16], viewM = new float[16];
 
@@ -62,8 +72,12 @@ public class Ui implements GLSurfaceView.Renderer {
         Bitmap b = Bitmap.createBitmap(256, 256, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(b);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(0xE6252A36);
-        c.drawRoundRect(4, 4, 252, 252, 48, 48, p);
+        p.setShader(new LinearGradient(0, 0, 256, 256, 0xF03A4668, 0xE6141826, Shader.TileMode.CLAMP));
+        c.drawRoundRect(6, 6, 250, 250, 56, 56, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(4); p.setColor(0x66FFFFFF);
+        c.drawRoundRect(6, 6, 250, 250, 56, 56, p);
+        p.setStyle(Paint.Style.FILL);
         p.setColor(Color.WHITE);
         p.setTextAlign(Paint.Align.CENTER);
         if (icon != null) {
@@ -81,37 +95,53 @@ public class Ui implements GLSurfaceView.Renderer {
         return b;
     }
 
+    static Bitmap pill(String text) {
+        Bitmap b = Bitmap.createBitmap(768, 128, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(b);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(0xD0141826);
+        c.drawRoundRect(2, 2, 766, 126, 62, 62, p);
+        p.setColor(Color.WHITE); p.setTextSize(48); p.setTextAlign(Paint.Align.CENTER);
+        c.drawText(text, 384, 81, p);
+        return b;
+    }
+
     void open(int m) {
         if (m != 0 && mode == 0) recentre = true;
         mode = m; page = 0; dirty = true;
-        say(m == 0 ? "Say \"Qux Open\"" : m == 1 ? "Point, then pinch to click" : "Settings");
+        say(m == 0 ? "Say \"Qux Open\"" : m == 1 ? "Pinch to click · pinch empty space and drag to swipe" : "Settings");
     }
 
-    void add(Btn b, float x, float y, float w, float h) { b.x = x; b.y = y; b.w = w; b.h = h; shown.add(b); }
+    void add(Btn b, float x, float y, float w, float h) { b.x = x; b.y = y; b.w = w; b.h = h; b.born = SystemClock.uptimeMillis() + shown.size() * 25; shown.add(b); }
     Btn button(String id, String text) { return new Btn(id, card(text, null), null); }
 
     void rebuild() {
         dirty = false;
         for (Btn b : shown) if (b.app == null && b.tex != 0) { GLES20.glDeleteTextures(1, new int[]{b.tex}, 0); b.tex = 0; }
         shown.clear();
-        hover = aim = null;
+        for (Hand h : both) h.hover = h.aim = null;
         if (mode == 1) {
             int pages = Math.max(1, (apps.size() + 9) / 10);
             page = (page + pages) % pages;
             for (int i = 0; i < 10 && page * 10 + i < apps.size(); i++)
                 add(apps.get(page * 10 + i), (i % 5 - 2) * .55f, .3f - (i / 5) * .55f, .48f, .48f);
+            android.os.BatteryManager bm = (android.os.BatteryManager) app.getSystemService("batterymanager");
+            String time = new java.text.SimpleDateFormat("h:mm a", Locale.US).format(new Date());
+            add(new Btn("info", pill("Qux Home  ·  " + time + "  ·  " + bm.getIntProperty(4) + "%"), null), 0, .72f, 1.5f, .25f);
             add(button("prev", "<"), -.55f, -.73f, .34f, .34f);
             add(button("close", "Close\n" + (page + 1) + "/" + pages), 0, -.73f, .34f, .34f);
             add(button("next", ">"), .55f, -.73f, .34f, .34f);
         } else if (mode == 2) {
             for (int i = 0; i < OPTS.length; i++)
-                add(button("opt" + i, OPTS[i][1] + "\n" + OPTS[i][2 + get(OPTS[i][0])]), (i % 5 - 2) * .55f, .25f - (i / 5) * .55f, .48f, .48f);
-            add(button("recentre", "Recenter"), (4 - 2) * .55f, -.3f, .48f, .48f);
+                add(button("opt" + i, OPTS[i][1] + "\n" + OPTS[i][2 + get(OPTS[i][0])]), (i % 6 - 2.5f) * .52f, .25f - (i / 6) * .55f, .48f, .48f);
+            add(button("recentre", "Recenter"), 2.5f * .52f, -.3f, .48f, .48f);
             add(button("close", "Close"), 0, -.73f, .34f, .34f);
         }
     }
 
     void press(Btn b) {
+        if (b.id.equals("info")) return;
+        app.feedback();
         if (b.id.equals("gear")) open(mode == 2 ? 0 : 2);
         else if (b.id.equals("close")) open(0);
         else if (b.id.equals("prev")) { page--; dirty = true; }
@@ -123,6 +153,7 @@ public class Ui implements GLSurfaceView.Renderer {
             app.prefs.edit().putInt(o[0], (get(o[0]) + 1) % (o.length - 2)).apply();
             dirty = true;
             if (o[0].equals("cam")) app.runOnUiThread(app::startCamera);
+            if (o[0].equals("hands")) app.runOnUiThread(app::resetHands);
             if (o[0].equals("voice")) app.runOnUiThread(app::startVoice);
         }
     }
@@ -189,12 +220,13 @@ public class Ui implements GLSurfaceView.Renderer {
             "float h(vec2 q){return fract(sin(mod(dot(q,vec2(12.9,78.2)),6.283))*437.5);}" +
             "void main(){vec3 r=normalize(d);vec3 col;" +
             "if(k==4){col=vec3(.01,.01,.05)+step(.995,h(floor(r.xy*150.)+floor(r.z*150.)));}" +
-            "else{vec3 top=k==5?vec3(.2,.1,.4):vec3(.25,.55,.95);vec3 hor=k==5?vec3(1.,.5,.25):vec3(.75,.88,1.);" +
+            "else{vec3 top=k==6?vec3(.02,0.,.08):k==5?vec3(.2,.1,.4):vec3(.25,.55,.95);vec3 hor=k==6?vec3(.55,.05,.5):k==5?vec3(1.,.5,.25):vec3(.75,.88,1.);" +
             "col=mix(hor,top,clamp(r.y*2.,0.,1.));if(k==5)col+=vec3(1.,.8,.4)*step(.995,dot(r,normalize(vec3(0.,.08,-1.))));" +
             "if(r.y<0.){vec2 q=r.xz*(1.6/-r.y);vec3 g;" +
             "if(k==1){float w=q.y+sin(q.x*.7)*.6;g=w<-9.?vec3(.05,.45,.65)+.08*sin(w*2.):w<-8.4?vec3(.95):vec3(.93,.82,.58)+.05*h(floor(q*8.));}" +
             "else if(k==2){vec2 a=abs(fract(q)-.5);g=vec3(.4)+.08*step(length(a),.25)-.15*step(.47,max(a.x,a.y));}" +
             "else if(k==3){g=vec3(.25,.6,.2)+.1*h(floor(q*6.))+.05*h(floor(q));}" +
+            "else if(k==6){vec2 a=abs(fract(q)-.5);g=vec3(.03,0.,.08)+vec3(.1,.8,1.)*smoothstep(.44,.5,max(a.x,a.y));}" +
             "else g=vec3(.18,.08,.12);" +
             "col=mix(g,hor,smoothstep(10.,45.,length(q)));}}gl_FragColor=vec4(col,1.);}");
         camTex = 0; uploaded = null; gear.tex = hint.tex = 0; shownMsg = null;
@@ -241,10 +273,13 @@ public class Ui implements GLSurfaceView.Renderer {
     }
 
     void tile(Btn b, float[] vp) {
-        b.pop += ((b == hover ? 1 : 0) - b.pop) * .25f;
+        boolean over = b == both[0].hover || b == both[1].hover;
+        b.pop += ((over ? 1 : 0) - b.pop) * .25f;
         if (b.tex == 0) b.tex = upload(0, b.bmp);
         float size = new float[]{1, 1.2f, .82f}[get("size")], dist = new float[]{2f, 2.6f, 1.6f}[get("dist")];
-        float w = b.w * size / 2 * (1 + b.pop * .08f), h = b.h * size / 2 * (1 + b.pop * .08f);
+        float in01 = Math.max(0, Math.min(1, (SystemClock.uptimeMillis() - b.born) / 260f));
+        float grow = (1 - (1 - in01) * (1 - in01) * (1 - in01)) * (1 + b.pop * .12f);
+        float w = b.w * size / 2 * grow, h = b.h * size / 2 * grow;
         float[] verts = {-w,h,0,0,0, w,h,0,1,0, w,-h,0,1,1, -w,-h,0,0,1};
         float[] m = new float[16], mvp = new float[16];
         for (int layer = 3; layer >= 0; layer--) { // stacked layers give real thickness
@@ -252,6 +287,11 @@ public class Ui implements GLSurfaceView.Renderer {
             android.opengl.Matrix.rotateM(m, 0, yaw - (float) Math.toDegrees(b.x * size / dist), 0, 1, 0);
             android.opengl.Matrix.translateM(m, 0, 0, b.y * size, -dist + b.pop * .15f - layer * .015f);
             android.opengl.Matrix.multiplyMM(mvp, 0, vp, 0, m, 0);
+            if (layer == 3 && b.pop > .02f) {
+                float[] c = COLORS[get("color")];
+                float a = b.pop * .8f, gw = w + .025f, gh = h + .025f;
+                draw(mvp, new float[]{-gw,gh,0,0,0, gw,gh,0,0,0, gw,-gh,0,0,0, -gw,-gh,0,0,0}, 4, GLES20.GL_TRIANGLE_FAN, 1, 0, c[0]*a, c[1]*a, c[2]*a, a);
+            }
             float shade = layer == 0 ? 1 : .4f;
             draw(mvp, verts, 4, GLES20.GL_TRIANGLE_FAN, 0, b.tex, shade, shade, shade, 1);
         }
@@ -346,33 +386,74 @@ public class Ui implements GLSurfaceView.Renderer {
         }
         drawRect(hint, W / 2f - H * .64f, H * .9f, H * 1.28f, H * .08f);
 
-        float[] raw = hand;
-        if (raw == null || f == null) { smooth = null; hover = null; pinched = false; return; }
-        float[] target = new float[42];
-        for (int i = 0; i < 42; i++) target[i] = i % 2 == 0 ? dx + raw[i] * dw : dy + raw[i] * dh;
-        if (smooth == null) smooth = target.clone();
-        float base = new float[]{.35f, .2f, .6f}[get("smooth")];
-        for (int i = 0; i < 42; i++) { // more smoothing when still, less lag when moving
-            float a = Math.min(.9f, base + Math.abs(target[i] - smooth[i]) / (H * .12f));
-            smooth[i] += (target[i] - smooth[i]) * a;
-        }
-        float[] p = smooth;
-        float[] line = COLORS[get("color")];
-        handShape(p, H * .007f, 1, line);
-        handShape(p, 0, 2, line); // real hand pixels on top, so the hand covers the UI
+        long now = SystemClock.uptimeMillis();
+        float dt = Math.max(.001f, Math.min(.1f, (now - frameAt) / 1000f));
+        frameAt = now;
+        float[][] d = detected;
+        for (int i = 0; i < 2; i++) track(both[i], d == null || f == null ? null : d[i], dt, now);
 
-        float size = (float) Math.hypot(p[18] - p[0], p[19] - p[1]);
-        float ratio = (float) Math.hypot(p[8] - p[16], p[9] - p[17]) / Math.max(size, 1);
-        capsule(p[16], p[17], p[16], p[17], H * (pinched ? .012f : .018f), 1, line);
-        Btn now = hit(p[16], p[17]);
-        long time = SystemClock.uptimeMillis();
-        if (now != hover) { hover = now; hoverStart = time; }
-        if (ratio > .5f) aim = now;
-        if (!pinched && ratio < .28f) { pinched = true; if (aim != null) press(aim); aim = null; }
-        else if (pinched && ratio > .45f) pinched = false;
-        else if (get("click") == 1 && hover != null && time - hoverStart > 1200) {
-            hoverStart = time + 100000;
-            press(hover);
+        float age = (now - rippleAt) / 350f;
+        if (age < 1) ring(rippleX, rippleY, H * (.02f + .09f * age), 1, H * .007f * (1 - age));
+    }
+
+    void ring(float x, float y, float rad, float part, float dot) {
+        float[] c = COLORS[get("color")];
+        for (int i = 0; i < 24 * part; i++) {
+            float px = x + rad * (float) Math.sin(i * Math.PI / 12), py = y - rad * (float) Math.cos(i * Math.PI / 12);
+            capsule(px, py, px, py, dot, 1, c);
         }
+    }
+
+    static float dist(float[] p, int a, int b) { return (float) Math.hypot(p[a*2] - p[b*2], p[a*2+1] - p[b*2+1]); }
+
+    static float alpha(float cutoff, float dt) { return 1 / (1 + 1 / (6.283f * cutoff * dt)); }
+
+    void track(Hand h, float[] raw, float dt, long now) {
+        if (raw == null) { h.s = null; h.hover = h.aim = null; h.pinched = h.palmDone = false; h.palmStart = 0; return; }
+        float[] t = new float[42];
+        for (int i = 0; i < 42; i++) t[i] = i % 2 == 0 ? dx + raw[i] * dw : dy + raw[i] * dh;
+        if (h.s == null) { h.s = t.clone(); h.last = t; h.vel = new float[42]; }
+        float min = new float[]{1.5f, .7f, 3}[get("smooth")];
+        for (int i = 0; i < 42; i++) { // One Euro filter: steady when still, quick when moving
+            h.vel[i] += ((t[i] - h.last[i]) / dt / H - h.vel[i]) * alpha(1.5f, dt);
+            h.s[i] += (t[i] - h.s[i]) * alpha(min + 8 * Math.abs(h.vel[i]), dt);
+        }
+        h.last = t;
+        float[] p = h.s, c = COLORS[get("color")];
+        handShape(p, H * .012f, 1, new float[]{c[0] * .35f, c[1] * .35f, c[2] * .35f});
+        handShape(p, H * .005f, 1, c);
+        handShape(p, 0, 2, c); // camera pixels, so the real hand covers the UI
+        for (int tip = 4; tip <= 20; tip += 4) capsule(p[tip*2], p[tip*2+1], p[tip*2], p[tip*2+1], H * .008f, 1, c);
+
+        float size = Math.max(dist(p, 0, 9), 1), ratio = dist(p, 4, 8) / size, x = p[16], y = p[17];
+        boolean palm = ratio > .8f;
+        for (int tip = 8; tip <= 20; tip += 4) palm &= dist(p, 0, tip) > dist(p, 0, tip - 2) * 1.2f;
+        if (get("palm") == 0 && palm && Math.abs(h.vel[18]) + Math.abs(h.vel[19]) < .5f) {
+            if (h.palmStart == 0) h.palmStart = now;
+            float part = (now - h.palmStart) / 1000f;
+            if (!h.palmDone) ring(p[18], p[19], size * .5f, Math.min(1, part), H * .007f);
+            if (part >= 1 && !h.palmDone) { h.palmDone = true; app.feedback(); open(mode == 0 ? 1 : 0); }
+        } else { h.palmStart = 0; if (!palm) h.palmDone = false; }
+
+        Btn on = palm ? null : hit(x, y);
+        if (on != h.hover) { h.hover = on; h.hoverStart = now; }
+        if (ratio > .5f) h.aim = on;
+        capsule(x, y, x, y, H * (h.pinched ? .012f : .018f), 1, c);
+        if (!h.pinched && ratio < .28f) {
+            h.pinched = true; h.downX = x;
+            if (h.aim != null) click(h.aim, x, y, now);
+        } else if (h.pinched && ratio > .45f) h.pinched = false;
+        else if (h.pinched && h.aim == null && mode == 1 && Math.abs(x - h.downX) > H * .2f) {
+            page += x < h.downX ? 1 : -1; h.downX = x; dirty = true; app.feedback();
+        } else if (!h.pinched && get("click") == 1 && h.hover != null) {
+            float part = (now - h.hoverStart) / 1200f;
+            if (part > 0) ring(x, y, H * .04f, Math.min(1, part), H * .005f);
+            if (part >= 1) { h.hoverStart = now + 100000; click(h.hover, x, y, now); }
+        }
+    }
+
+    void click(Btn b, float x, float y, long now) {
+        rippleX = x; rippleY = y; rippleAt = now;
+        press(b);
     }
 }

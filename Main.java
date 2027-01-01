@@ -68,15 +68,18 @@ public class Main extends ComponentActivity implements SensorEventListener {
                 HandLandmarker.HandLandmarkerOptions.builder()
                     .setBaseOptions(BaseOptions.builder().setModelAssetPath("hand_landmarker.task").build())
                     .setRunningMode(RunningMode.LIVE_STREAM)
-                    .setNumHands(1)
+                    .setNumHands(prefs.getInt("hands", 0) == 0 ? 2 : 1)
                     .setResultListener((res, img) -> {
-                        float[] pts = null;
-                        if (!res.landmarks().isEmpty()) {
-                            pts = new float[42];
-                            List<NormalizedLandmark> l = res.landmarks().get(0);
+                        float[][] out = new float[2][];
+                        for (int h = 0; h < res.landmarks().size() && h < 2; h++) {
+                            List<NormalizedLandmark> l = res.landmarks().get(h);
+                            float[] pts = new float[42];
                             for (int i = 0; i < 21; i++) { pts[i * 2] = l.get(i).x(); pts[i * 2 + 1] = l.get(i).y(); }
+                            int slot = res.handednesses().get(h).get(0).categoryName().equals("Left") ? 0 : 1;
+                            if (out[slot] != null) slot = 1 - slot;
+                            out[slot] = pts;
                         }
-                        ui.hand = pts;
+                        ui.detected = out;
                     })
                     .setErrorListener(e -> ui.say("Hand tracking error"))
                     .build());
@@ -110,6 +113,20 @@ public class Main extends ComponentActivity implements SensorEventListener {
                 provider.bindToLifecycle(this, front ? CameraSelector.DEFAULT_FRONT_CAMERA : CameraSelector.DEFAULT_BACK_CAMERA, a);
             } catch (Exception e) { ui.say("Camera could not start"); }
         }, ContextCompat.getMainExecutor(this));
+    }
+
+    void resetHands() {
+        camThread.execute(() -> {
+            if (hands != null) { hands.close(); hands = null; }
+            runOnUiThread(this::startCamera);
+        });
+    }
+
+    void feedback() {
+        runOnUiThread(() -> {
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+            view.playSoundEffect(SoundEffectConstants.CLICK);
+        });
     }
 
     void startVoice() {
@@ -161,6 +178,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
         if (list == null) return false;
         for (String s : list) {
             String t = s.toLowerCase(Locale.US);
+            if (t.contains("open menu") || t.contains("open apps")) { view.queueEvent(() -> ui.open(1)); return true; }
             if (!t.matches(".*\\b(qux|quux|kux|cux|cooks?|cox|quacks?|quix|quick|ques?|cues?|queue ?x|q ?x|box|books|bucks|ducks|crux)\\b.*")) continue;
             if (t.contains("open")) { view.queueEvent(() -> ui.open(1)); return true; }
             if (t.contains("close")) { view.queueEvent(() -> ui.open(0)); return true; }
@@ -196,6 +214,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
         getWindow().getDecorView().setSystemUiVisibility(5894);
         SensorManager s = (SensorManager) getSystemService(SENSOR_SERVICE);
         Sensor g = s.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+        if (g == null) g = s.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR); // phones with no gyroscope
         if (g != null) s.registerListener(this, g, SensorManager.SENSOR_DELAY_GAME);
         startVoice();
     }
@@ -220,6 +239,9 @@ public class Main extends ComponentActivity implements SensorEventListener {
         boolean flip = getWindowManager().getDefaultDisplay().getRotation() == Surface.ROTATION_270;
         SensorManager.remapCoordinateSystem(r, flip ? SensorManager.AXIS_MINUS_Y : SensorManager.AXIS_Y,
             flip ? SensorManager.AXIS_X : SensorManager.AXIS_MINUS_X, out);
+        float[] old = ui.rot;
+        if (old != null && e.sensor.getType() == Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
+            for (int i = 0; i < 9; i++) out[i] = old[i] + (out[i] - old[i]) * .12f;
         ui.rot = out;
     }
 
