@@ -31,6 +31,29 @@ public class Main extends ComponentActivity implements SensorEventListener {
     final Handler main = new Handler(Looper.getMainLooper());
     final Runnable listen = this::listenNow;
     HandLandmarker hands;
+    com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker faces;
+    int frames;
+    static final int[] FACE = {33,160,158,133,153,144, 362,385,387,263,373,380, 61,40,37,0,267,270,291,321,314,17,84,91, 468,473};
+
+    void startFace() {
+        if (faces != null || prefs.getInt("face", 0) != 0) return;
+        try {
+            faces = com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker.createFromOptions(this,
+                com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker.FaceLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("face_landmarker.task").build())
+                    .setRunningMode(RunningMode.LIVE_STREAM)
+                    .setNumFaces(1)
+                    .setResultListener((res, img) -> {
+                        if (res.faceLandmarks().isEmpty()) return;
+                        List<NormalizedLandmark> l = res.faceLandmarks().get(0);
+                        float[] pts = new float[FACE.length * 2];
+                        for (int i = 0; i < FACE.length; i++) { pts[i * 2] = l.get(FACE[i]).x(); pts[i * 2 + 1] = l.get(FACE[i]).y(); }
+                        ui.faceAt = SystemClock.uptimeMillis();
+                        ui.face = pts;
+                    })
+                    .build());
+        } catch (Exception e) { ui.say("Face tracking unavailable"); }
+    }
     SpeechRecognizer speech;
     boolean resumed;
     Net.Host host;
@@ -133,6 +156,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
     }
 
     void startCamera() {
+        startFace();
         try {
             if (hands == null) hands = HandLandmarker.createFromOptions(this,
                 HandLandmarker.HandLandmarkerOptions.builder()
@@ -182,6 +206,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
                         long ts = Math.max(lastTs + 1, SystemClock.uptimeMillis());
                         lastTs = ts;
                         if (hands != null) hands.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
+                        if (faces != null && prefs.getInt("face", 0) == 0 && ++frames % 3 == 0) faces.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
                     } finally { img.close(); }
                 });
                 provider.unbindAll();
