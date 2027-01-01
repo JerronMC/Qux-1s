@@ -33,7 +33,68 @@ public class Main extends ComponentActivity implements SensorEventListener {
     HandLandmarker hands;
     com.google.mediapipe.tasks.vision.facelandmarker.FaceLandmarker faces;
     int frames;
-    static final int[] FACE = {33,160,158,133,153,144, 362,385,387,263,373,380, 61,40,37,0,267,270,291,321,314,17,84,91, 468,473};
+    static final int[] FACE = {33,160,158,133,153,144, 362,385,387,263,373,380, 61,40,37,0,267,270,291,321,314,17,84,91, 468,473, 13,14};
+    com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker pose;
+    com.google.mediapipe.tasks.vision.interactivesegmenter.InteractiveSegmenter cutter;
+    final java.util.concurrent.ExecutorService cutThread = java.util.concurrent.Executors.newSingleThreadExecutor();
+    volatile boolean cutting;
+
+    void startPose() {
+        if (pose != null) return;
+        try {
+            pose = com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker.createFromOptions(this,
+                com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker.PoseLandmarkerOptions.builder()
+                    .setBaseOptions(BaseOptions.builder().setModelAssetPath("pose_landmarker.task").build())
+                    .setRunningMode(RunningMode.LIVE_STREAM)
+                    .setResultListener((res, img) -> {
+                        if (res.landmarks().isEmpty()) return;
+                        List<NormalizedLandmark> l = res.landmarks().get(0);
+                        float[] pts = new float[18]; // shoulder, elbow, wrist for both arms
+                        int[] id = {11, 13, 15, 12, 14, 16};
+                        for (int i = 0; i < 6; i++) {
+                            pts[i * 3] = l.get(id[i]).x(); pts[i * 3 + 1] = l.get(id[i]).y();
+                            pts[i * 3 + 2] = l.get(id[i]).visibility().orElse(0f);
+                        }
+                        ui.poseAt = SystemClock.uptimeMillis();
+                        ui.pose = pts;
+                    }).build());
+        } catch (Exception e) { ui.say("Arm tracking unavailable"); }
+    }
+
+    // cuts out only the object at the grip point
+    void cutOut(Bitmap frame, float[] at, int line) {
+        cutting = true;
+        cutThread.execute(() -> {
+            try {
+                if (cutter == null) cutter = com.google.mediapipe.tasks.vision.interactivesegmenter.InteractiveSegmenter.createFromOptions(this,
+                    com.google.mediapipe.tasks.vision.interactivesegmenter.InteractiveSegmenter.InteractiveSegmenterOptions.builder()
+                        .setBaseOptions(BaseOptions.builder().setModelAssetPath("magic_touch.tflite").build())
+                        .setOutputConfidenceMasks(true).setOutputCategoryMask(false).build());
+                int w = 320, h = Math.max(1, frame.getHeight() * 320 / frame.getWidth());
+                Bitmap small = Bitmap.createScaledBitmap(frame, w, h, true);
+                List<com.google.mediapipe.framework.image.MPImage> masks = cutter.segment(new BitmapImageBuilder(small).build(),
+                    com.google.mediapipe.tasks.vision.interactivesegmenter.InteractiveSegmenter.RegionOfInterest.create(
+                        com.google.mediapipe.tasks.components.containers.NormalizedKeypoint.create(at[0], at[1]))).confidenceMasks().get();
+                com.google.mediapipe.framework.image.MPImage mask = masks.get(masks.size() - 1);
+                java.nio.FloatBuffer m = com.google.mediapipe.framework.image.ByteBufferExtractor.extract(mask).asFloatBuffer();
+                if (mask.getWidth() != w || mask.getHeight() != h) return;
+                int[] in = new int[w * h], out = new int[w * h];
+                small.getPixels(in, 0, w, 0, 0, w, h);
+                int area = 0;
+                for (int y = 1; y < h - 1; y++) for (int x = 1; x < w - 1; x++) {
+                    int i = y * w + x;
+                    if (m.get(i) < .5f) continue;
+                    area++;
+                    boolean edge = m.get(i - 1) < .5f || m.get(i + 1) < .5f || m.get(i - w) < .5f || m.get(i + w) < .5f;
+                    out[i] = edge ? line : 0xFF000000 | ((in[i] & 0xC0C0C0) + 0x202020);
+                }
+                // a huge area means it picked the background
+                ui.cut = area > w * h * .4f ? null : Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888);
+                ui.cutAt = SystemClock.uptimeMillis();
+            } catch (Exception e) { ui.say("Copier unavailable"); }
+            finally { cutting = false; }
+        });
+    }
 
     void startFace() {
         if (faces != null || prefs.getInt("face", 0) != 0) return;
@@ -157,6 +218,7 @@ public class Main extends ComponentActivity implements SensorEventListener {
 
     void startCamera() {
         startFace();
+        startPose();
         try {
             if (hands == null) hands = HandLandmarker.createFromOptions(this,
                 HandLandmarker.HandLandmarkerOptions.builder()
@@ -206,7 +268,11 @@ public class Main extends ComponentActivity implements SensorEventListener {
                         long ts = Math.max(lastTs + 1, SystemClock.uptimeMillis());
                         lastTs = ts;
                         if (hands != null) hands.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
-                        if (faces != null && prefs.getInt("face", 0) == 0 && ++frames % 3 == 0) faces.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
+                        frames++;
+                        if (faces != null && prefs.getInt("face", 0) == 0 && frames % 3 == 0) faces.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
+                        if (pose != null && prefs.getInt("avatar", 0) == 0 && prefs.getInt("bg", 0) != 0 && frames % 4 == 1) pose.detectAsync(new BitmapImageBuilder(bmp).build(), ts);
+                        float[] at = ui.grip;
+                        if (at != null && !cutting) cutOut(bmp, at, ui.lineColor());
                     } finally { img.close(); }
                 });
                 provider.unbindAll();

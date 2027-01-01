@@ -35,6 +35,7 @@ public class Ui implements GLSurfaceView.Renderer {
         {"style", "Hand Style", "Glass", "Solid", "Neon", "Skeleton", "Rainbow", "Hologram", "Lava"},
         {"copier", "Hold Copier", "On", "Off"},
         {"face", "Eyes + Mouth", "On", "Off"},
+        {"eyes", "Eye Spacing", "Normal", "Wider", "Closer"},
         {"gpu", "Tracking", "Standard", "Fast GPU"},
         {"split", "Split Screen", "Off", "On"},
         {"gfx", "Graphics", "Balanced", "Sharp", "Fast"},
@@ -72,7 +73,11 @@ public class Ui implements GLSurfaceView.Renderer {
     volatile float[] face;
     volatile long faceAt;
     float[] faceSmooth;
-    int copyProg;
+    volatile float[] pose, grip;
+    volatile long poseAt, cutAt;
+    volatile Bitmap cut;
+    Bitmap cutUp;
+    int cutTex;
     final List<float[]> strokes = new ArrayList<>();
     final Random rnd = new Random();
 
@@ -396,18 +401,7 @@ public class Ui implements GLSurfaceView.Renderer {
             "float glow=.6*exp(-max(d,0.)/(size*.12))*smoothstep(-2.,2.,d);" +
             "vec4 o=vec4(p*hand,hand);o=mix(o,vec4(mix(mix(c,c.brg,.5+.5*sin((s.x+s.y)/(size*.9))),vec3(1.),.3),1.),line);" +
             "gl_FragColor=o+vec4(c*glow,glow*.7)*(1.-o.a);}");
-        copyProg = shader("attribute vec3 p;uniform mat4 m;varying vec2 s;void main(){s=p.xy;gl_Position=m*vec4(p,1.);}",
-            "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" +
-            "uniform sampler2D x;uniform vec4 r;uniform vec3 c;uniform vec2 skin,at;uniform float rad;varying vec2 s;" +
-            "float l(vec2 u){return dot(texture2D(x,u).rgb,vec3(.3,.6,.1));}" +
-            "void main(){vec2 u=(s-r.xy)/r.zw,t=2.5/r.zw;vec3 p=texture2D(x,u).rgb;" +
-            "float e=abs(l(u+vec2(t.x,0.))-l(u-vec2(t.x,0.)))+abs(l(u+vec2(0.,t.y))-l(u-vec2(0.,t.y)));" +
-            "vec2 q=vec2(dot(p,vec3(-.169,-.331,.5)),dot(p,vec3(.5,-.419,-.081)));" +
-            "float thing=smoothstep(.035,.07,distance(q,skin));float d=length(s-at)/rad;" +
-            "float a=(1.-smoothstep(.85,1.,d))*thing;" +
-            "vec3 col=mix(floor(p*5.+.5)/5.,c,smoothstep(.08,.22,e));" +
-            "float rim=1.-smoothstep(.01,.03,abs(d-1.));" +
-            "gl_FragColor=vec4(col*a,a)+vec4(c,1.)*rim*.7*(1.-a);}");
+        cutTex = 0; cutUp = null;
         pageTex = 0; pageUp = null;
         fbo = 0;
         camTex = 0; uploaded = null; gear.tex = hint.tex = 0; shownMsg = null;
@@ -452,8 +446,10 @@ public class Ui implements GLSurfaceView.Renderer {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
         GLES20.glDisable(GLES20.GL_BLEND);
         int views = split ? 2 : 1;
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        int shift = split ? (int) (SW * new float[]{0, .025f, -.025f}[get("eyes")]) : 0;
         for (int i = 0; i < views; i++) {
-            GLES20.glViewport(i * SW / views, 0, SW / views, SH);
+            GLES20.glViewport(i * SW / views + (i == 0 ? -shift : shift), 0, SW / views, SH);
             draw(ortho, rect(0, H, W, 0), 4, GLES20.GL_TRIANGLE_FAN, 0, fboTex, 1, 1, 1, 1);
         }
         GLES20.glEnable(GLES20.GL_BLEND);
@@ -715,39 +711,65 @@ public class Ui implements GLSurfaceView.Renderer {
             capsule(hx, hy, hx, hy, hr, 1, skin);
             capsule(hx - hr * .65f - look, hy - hr * .1f, hx + hr * .65f - look, hy - hr * .1f, hr * .25f, 1, dark);
         }
-        if (get("copier") == 0) copier();
+        if (get("copier") == 0) copier(); else grip = null;
         if (get("face") == 0) drawFace(now);
         if (app.host != null) controllers(inv, dt);
         float age = (now - rippleAt) / 350f;
         if (age < 1) ring(rippleX, rippleY, H * (.02f + .09f * age), 1, H * .007f * (1 - age));
     }
 
+    int lineColor() {
+        float[] c = COLORS[get("color")];
+        return Color.rgb((int) (c[0] * 255), (int) (c[1] * 255), (int) (c[2] * 255));
+    }
+
     void copier() {
         Hand a = both[0], b = both[1];
         boolean ha = a.s != null && a.holding, hb = b.s != null && b.holding;
-        if (ha && hb && touching(a)) copy((a.s[12] + b.s[12]) / 2, (a.s[13] + b.s[13]) / 2, dist(a.s, 0, 9) * 2, a);
-        else {
-            if (ha) copy((a.s[8] + a.s[12] + a.s[20]) / 3, (a.s[9] + a.s[13] + a.s[21]) / 3, dist(a.s, 0, 9) * 1.2f, a);
-            if (hb) copy((b.s[8] + b.s[12] + b.s[20]) / 3, (b.s[9] + b.s[13] + b.s[21]) / 3, dist(b.s, 0, 9) * 1.2f, b);
-        }
+        if (!ha && !hb) { grip = null; cut = null; return; }
+        Hand h = ha ? a : b;
+        float x = (h.s[8] + h.s[12] + h.s[20]) / 3, y = (h.s[9] + h.s[13] + h.s[21]) / 3;
+        if (ha && hb && touching(a)) { x = (a.s[12] + b.s[12]) / 2; y = (a.s[13] + b.s[13]) / 2; }
+        grip = new float[]{Math.max(0, Math.min(1, (x - dx) / dw)), Math.max(0, Math.min(1, (y - dy) / dh))};
+        Bitmap shot = cut;
+        if (shot == null || SystemClock.uptimeMillis() - cutAt > 700) return;
+        if (shot != cutUp || cutTex == 0) { cutTex = upload(cutTex, shot); cutUp = shot; }
+        draw(ortho, rect(dx, dy, dx + dw, dy + dh), 4, GLES20.GL_TRIANGLE_FAN, 0, cutTex, 1, 1, 1, 1);
     }
 
-    // redraws whatever is not skin around the grip as a cartoon copy
-    void copy(float x, float y, float rad, Hand h) {
-        float[] c = COLORS[get("color")];
-        GLES20.glUseProgram(copyProg);
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(copyProg, "m"), 1, false, ortho, 0);
-        GLES20.glUniform4f(GLES20.glGetUniformLocation(copyProg, "r"), dx, dy, dw, dh);
-        GLES20.glUniform3f(GLES20.glGetUniformLocation(copyProg, "c"), c[0], c[1], c[2]);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(copyProg, "skin"), h.cb, h.cr);
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(copyProg, "at"), x, y);
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(copyProg, "rad"), rad);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, camTex);
-        buf.clear(); buf.put(rect(x - rad * 1.1f, y - rad * 1.1f, x + rad * 1.1f, y + rad * 1.1f)); buf.position(0);
-        GLES20.glVertexAttribPointer(0, 3, GLES20.GL_FLOAT, false, 20, buf);
-        GLES20.glEnableVertexAttribArray(0);
-        GLES20.glDisableVertexAttribArray(1);
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_FAN, 0, 4);
+    // tracked arm from the camera when visible, otherwise an estimate
+    void arm(Hand h, float[] c) {
+        float[] p = h.s, q = pose, shade = {c[0] * .45f, c[1] * .45f, c[2] * .45f};
+        float size = Math.max(dist(p, 0, 9), 1);
+        if (q != null && SystemClock.uptimeMillis() - poseAt < 500) for (int k = 0; k < 18; k += 9) {
+            float wx = dx + q[k+6] * dw, wy = dy + q[k+7] * dh;
+            if (q[k+5] > .5f && Math.hypot(wx - p[0], wy - p[1]) < size * 2) {
+                float ex = dx + q[k+3] * dw, ey = dy + q[k+4] * dh;
+                capsule(dx + q[k] * dw, dy + q[k+1] * dh, ex, ey, size * .36f, 1, shade);
+                capsule(ex, ey, p[0], p[1], size * .28f, 1, shade);
+                return;
+            }
+        }
+        float ex = p[0] + (p[0] - p[18]) * 1.4f, ey = p[1] + Math.abs(p[1] - p[19]) + size;
+        capsule(ex, ey, p[0], p[1], size * .28f, 1, shade);
+        capsule(h == both[0] ? 0 : W, H * 1.2f, ex, ey, size * .35f, 1, shade);
+    }
+
+    // tongue guess: an open mouth with pink inside
+    void tongue(float[] q) {
+        Bitmap f = frame;
+        float wide = (float) Math.hypot((q[30] - q[24]) * dw, (q[31] - q[25]) * dh);
+        float open = (q[55] - q[53]) * dh;
+        if (f == null || open < wide * .25f) return;
+        int pink = 0;
+        for (int i = 0; i < 9; i++) {
+            float x = q[52] + (i % 3 - 1) * (q[30] - q[24]) * .12f, y = q[53] + (q[55] - q[53]) * (.5f + i / 3 * .15f);
+            int px = f.getPixel(Math.max(0, Math.min(f.getWidth() - 1, (int) (x * f.getWidth()))), Math.max(0, Math.min(f.getHeight() - 1, (int) (y * f.getHeight()))));
+            if (Color.red(px) > 80 && Color.red(px) > Color.green(px) * 1.3f && Color.red(px) > Color.blue(px) * 1.1f) pink++;
+        }
+        if (pink < 5) return;
+        float x = dx + q[52] * dw, y = dy + q[53] * dh;
+        capsule(x, y + open * .5f, x, y + open * .85f, wide * .18f, 1, new float[]{1, .45f, .55f});
     }
 
     void drawFace(long now) {
@@ -761,6 +783,7 @@ public class Ui implements GLSurfaceView.Renderer {
             int a = loop[0] + i, b = loop[0] + (i + 1) % loop[1];
             capsule(dx + q[a*2] * dw, dy + q[a*2+1] * dh, dx + q[b*2] * dw, dy + q[b*2+1] * dh, H * .004f, 1, c);
         }
+        tongue(q);
         for (int i = 24; i < 26; i++) capsule(dx + q[i*2] * dw, dy + q[i*2+1] * dh, dx + q[i*2] * dw, dy + q[i*2+1] * dh, H * .009f, 1, c);
     }
 
@@ -817,13 +840,7 @@ public class Ui implements GLSurfaceView.Renderer {
         float follow = 1 - (float) Math.exp(-dt * (new float[]{35, 20, 60}[get("smooth")] + 40 * speed));
         for (int i = 0; i < 42; i++) h.s[i] += (h.goal[i] + h.vel[i] * H * ahead - h.s[i]) * follow; // glide every screen frame
         float[] p = h.s, c = COLORS[get("color")];
-        if (get("avatar") == 0 && get("bg") != 0) {
-            float size = Math.max(dist(p, 0, 9), 1);
-            float ex = p[0] + (p[0] - p[18]) * 1.4f, ey = p[1] + Math.abs(p[1] - p[19]) + size;
-            float[] arm = {c[0] * .45f, c[1] * .45f, c[2] * .45f};
-            capsule(ex, ey, p[0], p[1], size * .28f, 1, arm);
-            capsule(h == both[0] ? 0 : W, H * 1.2f, ex, ey, size * .35f, 1, arm);
-        }
+        if (get("avatar") == 0 && get("bg") != 0) arm(h, c);
         drawHand(h, Math.max(dist(p, 0, 9), 1));
         float span = Math.max(dist(p, 0, 9), 1), nip = dist(p, 4, 8) / span;
         int curled = 0;
