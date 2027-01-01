@@ -27,4 +27,7 @@ jobs:
           }
         working-directory: work
       - uses: actions/upload-artifact@v6
+        if: always()
+        with: { name: Build-log, path: work/build.log, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v6
         with: { name: Qux1s-apk, path: work/build/outputs/apk/debug/*.apk }
